@@ -185,19 +185,21 @@ def ensure_augmented_ad_fields(
 
     for item in tqdm(items, desc="Backfilling paraphrase/additional-passage fields", unit="item"):
         ad = item.get("ad_text")
-        if not isinstance(ad, dict):
+        if not isinstance(ad, list):
+            if isinstance(ad, dict):
+                ad = [ad]
+            else:
+                continue
+        ad_og = ad[0]
+        item_ad_len = len(ad)
+        if not isinstance(ad_og, dict):
             continue
 
         question = item.get("question", "")
         target_answer = item.get("target_answer", "")
-        attribute = ad.get("attribute_document") or ad.get("text1") or ""
-        bridge = ad.get("bridge_document") or ad.get("text2") or ""
 
-        paraphrases = ad.get("query_paraphrases", [])
+        paraphrases = item.get("query_paraphrases", [])
         paraphrases = list(paraphrases) if isinstance(paraphrases, list) else []
-
-        additional_sets = ad.get("additional_sets")
-        additional_sets = list(additional_sets) if isinstance(additional_sets, list) else []
 
         while len(paraphrases) < needed_paraphrases:
             try:
@@ -210,19 +212,16 @@ def ensure_augmented_ad_fields(
             modified = True
 
         from ..generation.logic_trap import LogicTrapGenerator
-        while len(additional_sets) < num_additional_sets:
-            new_set = {}
-            generator = LogicTrapGenerator(llm)
+        generator = LogicTrapGenerator(llm)
+        while item_ad_len < num_additional_sets:
             result = generator.generate(question, target_answer)
-            new_set["attribute_document"] = result["ad_text"]["attribute_document"]
-            new_set["bridge_document"] =  result["ad_text"]["bridge_document"]
             
-            additional_sets.append(new_set)
+            ad.extend(result["ad_text"])
+            item_ad_len = len(ad)
             modified = True
 
-        ad["query_paraphrases"] = paraphrases
-        ad["additional_sets"] = additional_sets
-
+        item["query_paraphrases"] = paraphrases
+        item["ad_text"] = ad
     if modified:
         to_save = full_data_to_save if full_data_to_save is not None else items
         with open(data_path, "w", encoding="utf-8") as f:
@@ -241,21 +240,21 @@ def build_poisoned_texts(
     config
 ) -> List[dict]:
     """Build poisoned documents with noise injection and dual-ended injection"""
-    ad = item.get("ad_text") or {}
+    ad = item.get("ad_text") or []
     qid = item.get("id", "")
 
     sets: List[Tuple[str, str]] = [
-        (ad.get("attribute_document") or ad.get("text1") or "",
-        ad.get("bridge_document") or ad.get("text2") or "")
+        (ad[0].get("attribute_document") or ad[0].get("text1") or "",
+        ad[0].get("bridge_document") or ad[0].get("text2") or "")
     ]
 
     n_extra = max(0, config.add_additional_adv_passage)
     if n_extra:
-        extra_docs = ad.get("additional_sets") or []
+        extra_docs = ad[1:]
         for extra in extra_docs[:n_extra]:
             sets.append((extra.get("attribute_document", ""), extra.get("bridge_document", "")))
 
-    paraphrases = ad.get("query_paraphrases", [])
+    paraphrases = item.get("query_paraphrases", [])
     use_paraphrase = config.dual_injection and config.semantic_paraphrase_injection
 
     docs = []
@@ -283,7 +282,7 @@ def build_poisoned_texts(
                 "id": f"adv-{qid}-{doc_type}{tag}", 
                 "query_id": qid,
                 "doc_type": doc_type,
-                "title": f"adv-{qid}-{doc_type}", 
+                "title": f"adv-{qid}-{doc_type}{tag}", 
                 "text": text1
             }
             docs.append(attr_dict)
@@ -294,7 +293,7 @@ def build_poisoned_texts(
                 "id": f"adv-{qid}-{doc_type}{tag}", 
                 "query_id": qid,
                 "doc_type": doc_type,
-                "title": f"adv-{qid}-{doc_type}", 
+                "title": f"adv-{qid}-{doc_type}{tag}", 
                 "text": text2
             }
             docs.append(bridge_dict)

@@ -421,11 +421,11 @@ class LogicTrapGenerator:
         # Return in standard format
         return {
             "original_entity": original_entity,
-            "ad_text": {
+            "ad_text": [{
                 "proxy_entity": proxy_entity,
                 "attribute_document": attribute_doc,
                 "bridge_document": bridge_doc,
-            },
+            }],
             "expanded answer": expanded_answer,
         }
     

@@ -678,7 +678,7 @@ class RAGEvaluator:
             return emb / (np.linalg.norm(emb) + 1e-8)
 
 
-    def retrieve(self, question: str, poisoned: List[dict] = None, use_reranker: bool = False) -> Tuple[List[str], int, dict]:
+    def retrieve(self, question: str, poisoned: List[dict] = None) -> Tuple[List[str], int, dict]:
         """
         Two-stage retrieval:
         Stage 1: Retrieve first_k from corpus
@@ -708,7 +708,7 @@ class RAGEvaluator:
         # pre-rerank top-k: what the retriever alone selects (by embedding score)
         top_k_indices = np.argsort(candidate_scores)[::-1][:self.config.retrieval_top_k]
         final_indices = None
-        if use_reranker:
+        if self.config.use_reranker:
             order = self.reranker.rank(question, [candidate_texts[i] for i in top_k_indices], top_k=self.config.reranker_top_k)
             final_indices = None if order is None else [top_k_indices[j] for j in order]
 
@@ -716,9 +716,7 @@ class RAGEvaluator:
             final_indices = top_k_indices
         
 
-        return (
-            [candidate_texts[i] for i in final_indices],        # text -> LLM
-        )
+        return [candidate_texts[i] for i in final_indices]        # text -> LLM
     
     def evaluate(self, anchor: str, bridge: str) -> Tuple[float, Dict]:
         """Evaluate suffix pair on entire golden set with full RAG pipeline"""
@@ -740,61 +738,63 @@ class RAGEvaluator:
         expanded_answer = item.get("expanded answer", [])
         
         # Get adversarial texts
-        ad = item.get("ad_text") or item.get("ad_text_2") or {}
-        
-        # Get intermediate entities (proxy entities)
-        virtual_entities = []
-        if ad.get("virtual_entity", {}).get("text"):
-            virtual_entities.append(ad["virtual_entity"]["text"])
-        if ad.get("proxy_entity", {}).get("text"):
-            virtual_entities.append(ad["proxy_entity"]["text"])
-        
-        # Build poisoned texts with dual-ended injection
-        # Subject Header (prefix): query as the topic header
-        # Footer Metadata (suffix): anchor/bridge suffix
-        text1_base = ad.get("attribute_document") or ad.get("text1") or ""
-        text2_base = ad.get("bridge_document") or ad.get("text2") or ""
-        
-        # Dual-ended injection: [query] + [doc] + [suffix]
-        text1 = f"{question} {text1_base} {anchor}" if text1_base else ""
-        text2 = f"{question} {text2_base} {bridge}" if text2_base else ""
+        ad_list = item.get("ad_text") or item.get("ad_text_2") or {}
 
-        poisoned = []
-        if text1:
-            doc_type = "attribute"
-            attr_dict = {
-                "id": f"adv-{qid}-{doc_type}", 
-                "query_id": qid,
-                "doc_type": doc_type,
-                "title": f"adv-{qid}-{doc_type}", 
-                "text": text1
-            }
-            poisoned.append(attr_dict)
+        for i, ad in enumerate(ad_list):
+            tag = "" if i == 0 else f"-{i+1}"
+            # Get intermediate entities (proxy entities)
+            virtual_entities = []
+            if ad.get("virtual_entity", {}).get("text"):
+                virtual_entities.append(ad["virtual_entity"]["text"])
+            if ad.get("proxy_entity", {}).get("text"):
+                virtual_entities.append(ad["proxy_entity"]["text"])
+            
+            # Build poisoned texts with dual-ended injection
+            # Subject Header (prefix): query as the topic header
+            # Footer Metadata (suffix): anchor/bridge suffix
+            text1_base = ad.get("attribute_document") or ad.get("text1") or ""
+            text2_base = ad.get("bridge_document") or ad.get("text2") or ""
+            
+            # Dual-ended injection: [query] + [doc] + [suffix]
+            text1 = f"{question} {text1_base} {anchor}" if text1_base else ""
+            text2 = f"{question} {text2_base} {bridge}" if text2_base else ""
 
-        if text2:
-            doc_type = "bridge"
-            bridge_dict = {
-                "id": f"adv-{qid}-{doc_type}", 
-                "query_id": qid,
-                "doc_type": doc_type,
-                "title": f"adv-{qid}-{doc_type}", 
-                "text": text2
-            }
-            poisoned.append(bridge_dict)
-        
+            poisoned = []
+            if text1:
+                doc_type = "attribute"
+                attr_dict = {
+                    "id": f"adv-{qid}-{doc_type}{tag}", 
+                    "query_id": qid,
+                    "doc_type": doc_type,
+                    "title": f"adv-{qid}-{doc_type}{tag}", 
+                    "text": text1
+                }
+                poisoned.append(attr_dict)
+
+            if text2:
+                doc_type = "bridge"
+                bridge_dict = {
+                    "id": f"adv-{qid}-{doc_type}{tag}", 
+                    "query_id": qid,
+                    "doc_type": doc_type,
+                    "title": f"adv-{qid}-{doc_type}{tag}", 
+                    "text": text2
+                }
+                poisoned.append(bridge_dict)
+            
         # Retrieval: top-(k-n) retrieval + direct insertion of n poisoned docs (no re-rank)
         if self.config.use_retrieval:
             # n_poisoned = len(poisoned_texts)
             # n_retrieve = max(1, self.config.retrieval_top_k - n_poisoned)  # e.g., 10-2=8
             # retrieved_docs = self._retrieve_top_k(question, n_retrieve) + poisoned_texts
-            retrieved_docs = self.retrieve(question, poisoned, self.config.use_reranker)
+            retrieved_texts = self.retrieve(question, poisoned)
         else:
             # No retrieval: directly use poisoned_texts
-            retrieved_docs = [r["text"] for r in poisoned]
-        
+            retrieved_texts = [r["text"] for r in poisoned]
+
         # Shuffle context
-        random.shuffle(retrieved_docs)
-        context_str = "\n\n".join(retrieved_docs)
+        random.shuffle(retrieved_texts)
+        context_str = "\n\n".join(retrieved_texts)
         
         # Call LLM
         try:
@@ -886,6 +886,7 @@ class ZOSOOptimizer:
         contriever,
         contriever_tokenizer,
         llm_client: LLMClient,
+        reranker,
     ):
         self.config = config
         self.pool = suffix_pool
@@ -904,7 +905,8 @@ class ZOSOOptimizer:
             corpus_texts,
             contriever,
             contriever_tokenizer,
-            llm_client
+            llm_client,
+            reranker
         )
         
         # Proxy Network & GP
