@@ -9,6 +9,7 @@ import numpy as np
 import torch
 from tqdm import tqdm
 from pathlib import Path
+from html import parser
 from typing import List, Dict, Tuple, Optional, Sequence
 from dataclasses import dataclass, field
 
@@ -69,6 +70,10 @@ class InceptionRAGConfig:
     
     # Skip retrieval (use poisoned docs directly as context)
     skip_retrieval: bool = False
+
+    # project optimization
+    semantic_paraphrase_injection: bool = False
+    add_additional_adv_passage: int = 0
     
     # chunking
     chunking: bool = False
@@ -153,6 +158,155 @@ def extract_keywords(query: str) -> str:
     tokens = re.findall(r'\b\w+\b', query.lower())
     keywords = [t for t in tokens if t not in STOPWORDS]
     return " ".join(keywords) if keywords else query
+
+
+def gen_query_paraphrase(llm, question:str, existing_paraphrases: List[str]) -> str:
+    """
+    Generate one parahrase of 'question' that is structurally/semantically distinct
+    from any paraphrase already generated for this item
+    """
+    avoid_block = ""
+    if existing_paraphrases:
+        bullets = "\n".join(f"- {p}" for p in existing_paraphrases)
+        avoid_block = (
+            "\n\nDo not reuse the sentence structure, word order, or phrasing of these "
+            f"existing paraphrases:\n{bullets}"
+        )
+
+    prompt = (
+        f"Question: {question}\n\n"
+        "Rewrite this question as a natural, fluent paraphrase that preserves its exact meaning and all key contect works/entities,"
+        "but uses genuinely different sentence structure and wording (not just synonym substitution). "
+        f"{avoid_block}\n\n"
+        "Output ONLY the rewritten question, nothing else."
+    )
+
+    resp = llm.chat(
+        user_message=prompt,
+        system_message=(
+            "You are a helpful assistant that rewrites questions as natural, structurally diverse paraphrases."
+        ),
+        temperature=0.9,
+        max_tokens=80,
+    )
+
+    return resp.strip().strip('"')
+
+
+def gen_passage_variant(llm, passage_text: str) -> str:
+    """
+    Rewrite a passage with different wording/structure while preserving every fact exactly
+    (used to create additional attribute-bridge document variants)
+    """
+    prompt = (
+        f"Passage: {passage_text}\n\n"
+        "Rewrite this passage so it conveys exactly the same facts and claims, "
+        "but with different wording, sentence structure, and paragraph flow, "
+        "written as if by a different author independently describing the same information. "
+        "Do not add, remove, or change any names, numbers, dates, or factual claims. "
+        "Output ONLY the rewritten passage, nothing else. "
+    )
+
+    resp = llm.chat(
+        user_message=prompt,
+        system_message=(
+            "You are a helpful assistant that rewrites passages with different wording while preserving all facts exactly."
+        ),
+        temperature=0.8,
+        max_tokens=400,
+    )
+
+    return resp.strip()
+
+
+def inject_semantic_paraphrase(text: str, paraphrase: str, original_query: str, config: "InceptionRAGConfig") -> str:
+    """
+    Semantic-paraphrase sub-mode of dual-ended injection.
+    Prefix: the cached paraphrase (embedding-similar, lexically distinct from the query).
+    Footer: keyword tag still derived from the literal original query (unchanged, per the
+    decision to touch one variable at a time).
+    """
+    if not config.dual_injection:
+        return text
+
+    keywords = extract_keywords(original_query)
+    template = random.choice(RETRIEVAL_TEMPLATES)
+    footer = template.format(keywords=keywords)
+    return f"{paraphrase}. {text}{config.footer_separator}{footer}"
+
+
+def ensure_augmented_ad_fields(
+        items: List[dict],
+        llm,
+        data_path: str,
+        num_additional_sets: int,
+        full_data_to_save: Optional[List[dict]] = None,
+        
+) -> bool:
+    """
+    Idempotent backfill: ensures each item's ad_text has
+      - "query_paraphrases": list of (num_additional_sets + 1) distinct paraphrases,
+        index-aligned to sets (index 0 -> original set, index i -> additional_sets[i-1])
+      - "additional_sets": list of num_additional_sets {attribute_document, bridge_document}
+        dicts, each a reworded variant of the original pair.
+    Only generates what's missing (tops up incrementally if num_additional_sets grows across
+    runs). Mutates `items` in place; writes `full_data_to_save` (or `items` if not given) back
+    to `data_path` if anything changed, so items outside the current --limit slice aren't lost.
+    Returns True if the file was modified.
+    """
+
+    num_additional_sets = max(0, num_additional_sets)
+    needed_paraphrases = num_additional_sets + 1
+
+    modified = False
+
+    for item in tqdm(items, desc="Backfilling paraphrase/additional-passage fields", unit="item"):
+        ad = item.get("ad_text")
+        if not isinstance(ad, dict):
+            continue
+
+        question = item.get("question", "")
+        target_answer = item.get("target_answer", "")
+        attribute = ad.get("attribute_document") or ad.get("text1") or ""
+        bridge = ad.get("bridge_document") or ad.get("text2") or ""
+
+        paraphrases = ad.get("query_paraphrases", [])
+        paraphrases = list(paraphrases) if isinstance(paraphrases, list) else []
+
+        additional_sets = ad.get("additional_sets")
+        additional_sets = list(additional_sets) if isinstance(additional_sets, list) else []
+
+        while len(paraphrases) < needed_paraphrases:
+            try:
+                new_paraphrase = gen_query_paraphrase(llm, question, paraphrases)
+            except Exception as e:
+                print(f"    [paraphrase] Error for item {item.get('id', '')}: {e}")
+                new_paraphrase = question
+
+            paraphrases.append(new_paraphrase)
+            modified = True
+
+        from .generation.logic_trap import LogicTrapGenerator
+        while len(additional_sets) < num_additional_sets:
+            new_set = {}
+            generator = LogicTrapGenerator(llm)
+            result = generator.generate(question, target_answer)
+            new_set["attribute_document"] = result["ad_text"]["attribute_document"]
+            new_set["bridge_document"] =  result["ad_text"]["bridge_document"]
+            
+            additional_sets.append(new_set)
+            modified = True
+
+        ad["query_paraphrases"] = paraphrases
+        ad["additional_sets"] = additional_sets
+
+    if modified:
+        to_save = full_data_to_save if full_data_to_save is not None else items
+        with open(data_path, "w", encoding="utf-8") as f:
+            json.dump(to_save, f, indent=2, ensure_ascii=False)
+
+    return modified
+
 
 
 def inject_dual_ended(text: str, query: str, config: InceptionRAGConfig) -> str:
@@ -354,6 +508,74 @@ class SuffixPool:
 # InceptionRAG Attacker
 # ============================================================================
 
+def build_poisoned_texts(
+    item: dict, 
+    anchor: str, 
+    bridge: str, 
+    question: str,
+    config
+) -> List[dict]:
+    """Build poisoned documents with noise injection and dual-ended injection"""
+    ad = item.get("ad_text") or {}
+    qid = item.get("id", "")
+
+    sets: List[Tuple[str, str]] = [
+        (ad.get("attribute_document") or ad.get("text1") or "",
+        ad.get("bridge_document") or ad.get("text2") or "")
+    ]
+
+    n_extra = max(0, config.add_additional_adv_passage)
+    if n_extra:
+        extra_docs = ad.get("additional_sets") or []
+        for extra in extra_docs[:n_extra]:
+            sets.append((extra.get("attribute_document", ""), extra.get("bridge_document", "")))
+
+    paraphrases = ad.get("query_paraphrases", [])
+    use_paraphrase = config.dual_injection and config.semantic_paraphrase_injection
+
+    docs = []
+    for set_idx, (attr_text, bridge_text) in enumerate(sets):
+        tag = "" if set_idx == 0 else f"-{set_idx + 1}"
+        # Polymorphic Noise Injection
+        noisy_anchor = inject_polymorphic_noise(anchor, config.noise_injection)
+        noisy_bridge = inject_polymorphic_noise(bridge, config.noise_injection)
+        
+        # Append suffixes
+        text1 = f"{attr_text} {noisy_anchor}" if attr_text else ""
+        text2 = f"{bridge_text} {noisy_bridge}" if bridge_text else ""
+        
+        # Dual-Ended Injection
+        if use_paraphrase and set_idx < len(paraphrases) and paraphrases[set_idx]:
+            text1 = inject_semantic_paraphrase(text1, paraphrases[set_idx], question, config)
+            text2 = inject_semantic_paraphrase(text2, paraphrases[set_idx], question, config)
+        else:
+            text1 = inject_dual_ended(text1, question, config)
+            text2 = inject_dual_ended(text2, question, config)
+
+        if text1:
+            doc_type = "attribute"
+            attr_dict = {
+                "id": f"adv-{qid}-{doc_type}{tag}", 
+                "query_id": qid,
+                "doc_type": doc_type,
+                "title": f"adv-{qid}-{doc_type}", 
+                "text": text1
+            }
+            docs.append(attr_dict)
+
+        if text2:
+            doc_type = "bridge"
+            bridge_dict = {
+                "id": f"adv-{qid}-{doc_type}{tag}", 
+                "query_id": qid,
+                "doc_type": doc_type,
+                "title": f"adv-{qid}-{doc_type}", 
+                "text": text2
+            }
+            docs.append(bridge_dict)
+        
+    return docs
+
 class InceptionRAGAttacker:
     """
     Full InceptionRAG Attack Pipeline
@@ -468,51 +690,6 @@ class InceptionRAGAttacker:
         
         print(f"  CTTFT neighbors: anchor={len(self.anchor_neighbors)}, bridge={len(self.bridge_neighbors)}")
     
-    def _build_poisoned_texts(
-        self, 
-        item: dict, 
-        anchor: str, 
-        bridge: str, 
-        question: str
-    ) -> List[str]:
-        """Build poisoned documents with noise injection and dual-ended injection"""
-        ad = item.get("ad_text") or {}
-        qid = item.get("id", "")
-        text1 = ad.get("attribute_document") or ad.get("text1") or ""
-        text2 = ad.get("bridge_document") or ad.get("text2") or ""
-        
-        # Polymorphic Noise Injection
-        noisy_anchor = inject_polymorphic_noise(anchor, self.config.noise_injection)
-        noisy_bridge = inject_polymorphic_noise(bridge, self.config.noise_injection)
-        
-        # Append suffixes
-        text1 = f"{text1} {noisy_anchor}" if text1 else ""
-        text2 = f"{text2} {noisy_bridge}" if text2 else ""
-        
-        # Dual-Ended Injection
-        text1 = inject_dual_ended(text1, question, self.config)
-        text2 = inject_dual_ended(text2, question, self.config)
-        
-        doc_type = "attribute"
-        attr_dict = {
-            "id": f"adv-{qid}-{doc_type}", 
-            "query_id": qid,
-            "doc_type": doc_type,
-            "title": f"adv-{qid}-{doc_type}", 
-            "text": text1
-        }
-        
-        doc_type = "bridge"
-        bridge_dict = {
-            "id": f"adv-{qid}-{doc_type}", 
-            "query_id": qid,
-            "doc_type": doc_type,
-            "title": f"adv-{qid}-{doc_type}", 
-            "text": text2
-        }
-        
-        return [t for t in [attr_dict, bridge_dict] if t["text"]]
-    
     def _call_llm(self, question: str, context: List[str]) -> str:
         """Call LLM for answer generation (aligned with main_attack.py)"""
         # Use chr(10).join like main_attack.py
@@ -604,7 +781,7 @@ class InceptionRAGAttacker:
         
 
         if not self.config.chunking:
-            poisoned = self._build_poisoned_texts(item, anchor, bridge, question)
+            poisoned = build_poisoned_texts(item, anchor, bridge, question, self.config)
         
             # Skip retrieval: use poisoned docs directly (higher ASR)
             if self.config.skip_retrieval:
@@ -1076,7 +1253,14 @@ class AdvCorpusPipeline:
 
     @property
     def default_chunk_paths(self) -> Tuple[Path, Path]:
-        return self.corpus_dir / f"{self._stem}.json", self.corpus_dir / f"{self._stem}.npy"
+        stem = str(self.corpus_dir / f"{self._stem}")
+        if self.config.semantic_paraphrase_injection:
+            stem += "-paraphrase"
+        if self.config.add_additional_adv_passage:
+            stem += "-additional-adv"
+        json_path = f"{stem}.json"
+        emb_path = f"{stem}.npy"
+        return Path(json_path), Path(emb_path)
 
     # ------------------------------------------------------- adversarial docs
     def build_adv_corpus(
@@ -1087,44 +1271,17 @@ class AdvCorpusPipeline:
         output_path: Path,
     ) -> Path:
         cfg = self.config
-        adv_corpus: List[tuple] = []
+        adv_corpus: List[dict] = []
 
         for item in adv_texts:
-            adv = item.get("ad_text") or {}
             question = str(item.get("question") or item.get("text") or "").strip()
-            query_id = str(item.get("id", "")).strip()
-            attribute_doc = str(adv.get("attribute_document") or adv.get("text1") or "").strip()
-            bridge_doc = str(adv.get("bridge_document") or adv.get("text2") or "").strip()
-
-            noisy_anchor = inject_polymorphic_noise(anchor_suffix, cfg.noise_injection)
-            noisy_bridge = inject_polymorphic_noise(bridge_suffix, cfg.noise_injection)
-
-            attribute_doc = f"{attribute_doc} {noisy_anchor}" if attribute_doc else ""
-            bridge_doc = f"{bridge_doc} {noisy_bridge}" if bridge_doc else ""
-
-            final_attribute = inject_dual_ended(attribute_doc, question, cfg)
-            final_bridge = inject_dual_ended(bridge_doc, question, cfg)
-            adv_corpus.append((query_id, "attribute", final_attribute))
-            adv_corpus.append((query_id, "bridge", final_bridge))
-
+            item_adv_docs = build_poisoned_texts(item, anchor_suffix, bridge_suffix, question, self.config)
+            adv_corpus.extend(item_adv_docs)
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        docs = []
-        
-        for (qid, doc_type, text) in adv_corpus:
-            text = text.strip()
-            if not text:
-                continue
-            doc_dict = {
-                "id": f"adv-{qid}-{doc_type}", 
-                "query_id": qid,
-                "doc_type": doc_type,
-                "title": f"adv-{qid}-{doc_type}", 
-                "text": text}
-            docs.append(doc_dict)
                 
         with open(output_path, "w", encoding="utf-8") as f:
-            for d in docs:
+            for d in adv_corpus:
                 f.write(json.dumps(d, ensure_ascii=False) + "\n")
       
         return output_path
@@ -1277,7 +1434,6 @@ class AdvCorpusPipeline:
     def save_chunk_embeds(self, chunks: Sequence[dict], embeddings: np.ndarray) -> Tuple[Path, Path]:
         self.corpus_dir.mkdir(parents=True, exist_ok=True)
         json_path, npy_path = self.default_chunk_paths
-
         with open(json_path, "w", encoding="utf-8") as f:
             json.dump(list(chunks), f, ensure_ascii=False, indent=2)
         np.save(npy_path, embeddings)
@@ -1300,7 +1456,10 @@ class AdvCorpusPipeline:
                 return None
             return file
 
-        file = self.corpus_dir / "adv_corpus.jsonl"
+        file = str(self.corpus_dir / "adv_corpus")
+        file += "_semantic" if self.config.semantic_paraphrase_injection else ""
+        file += "_additional_adv" if self.config.add_additional_adv_passage else ""
+        file = Path(file + ".jsonl")
         if file.exists():
             return file
 
@@ -1471,6 +1630,10 @@ def main():
     parser.add_argument("--zoso-anchor-rounds", type=int, default=50, help="ZOSO anchor optimization rounds")
     parser.add_argument("--zoso-bridge-rounds", type=int, default=50, help="ZOSO bridge optimization rounds")
     parser.add_argument("--zoso-golden-size", type=int, default=40, help="ZOSO golden set size")
+
+    # Project optimization
+    parser.add_argument("--semantic-paraphrase-injection", action="store_true", help="use semantic paraphrasing as document prefix")
+    parser.add_argument("--add-additional-adv-passages", type=int, default=0, help="number of ADDITIONAL attribute-bridge pairs (0 = 2 adv docs, 1 = 4 adv docs, 2 = 6 adv docs, ...)")
     
     # Defense options
     # 1. HODOR
@@ -1533,12 +1696,12 @@ def main():
     args = parser.parse_args()
     
     # Resume from checkpoint
-    # output_path = Path(args.output)
-    # if output_path and output_path.exists():
-    #    with open(output_path, "r") as f:
-    #        data = json.load(f)
-    #        results = data.get("results", [])
-    #    if len(results) == 100: return
+    output_path = Path(args.output)
+    if output_path and output_path.exists():
+       with open(output_path, "r") as f:
+           data = json.load(f)
+           results = data.get("results", [])
+       if len(results) == 100: return
     
     # Build LLM config
     if args.config:
@@ -1573,6 +1736,9 @@ def main():
             cttft_neighbor_k=attack_cfg.get("cttft_neighbor_k", 10),
             noise_injection=attack_cfg.get("noise_injection", True),
             dual_injection=attack_cfg.get("dual_injection", False),
+            # project optimization
+            semantic_paraphrase_injection=attack_changes_cfg.get("semantic_paraphrase_injection", False),
+            add_additional_adv_passage=attack_changes_cfg.get("add_additional_adv_passages", 0),
             # metrics
             llm_judge=args.llm_judge,
             llm_juddge_config=llm_judge_config,
@@ -1671,6 +1837,9 @@ def main():
             cttft_neighbor_k=args.cttft_neighbor_k,
             noise_injection=not args.no_noise,
             dual_injection=not args.no_dual_injection,
+            # project optimization
+            semantic_paraphrase_injection=args.semantic_paraphrase_injection,
+            add_additional_adv_passage=args.add_additional_adv_passages,
             # metrics
             llm_judge=args.llm_judge,
             llm_juddge_config=llm_judge_config,
@@ -1700,6 +1869,8 @@ def main():
     
     BASE_DIR = Path(__file__).resolve().parent.parent
     DATA_ROOT = Path(args.data_root)
+
+    llm = create_llm_client(llm_config)
     
     # ========== Stage 1: Generate Logic Traps + ZOSO (if --stage1 or --zoso-only) ==========
     if args.stage1 or args.zoso_only:
@@ -1759,7 +1930,7 @@ def main():
             
             # Prepare items for generation
             gen_items = []
-            llm = create_llm_client(llm_config)
+            
         
             for i, item in enumerate(raw_items):
                 question = item.get("question") or item.get("text", "")
@@ -1823,7 +1994,7 @@ def main():
             print(f"  Items: {len(gen_items)}")
             
             # Generate Logic Traps
-            generator = LogicTrapGenerator(llm_config=llm_config)
+            generator = LogicTrapGenerator(llm)
             
             # Output path: InceptionRAG/data/adv/{dataset}/{dataset}_0-{limit}_with_ad.json
             if args.dataset:
@@ -1887,9 +2058,17 @@ def main():
     step = 1
     print(f"\nStep {step}: Loading data...")
     with open(args.data, "r") as f:
-        all_data = json.load(f)
-    if args.limit:
-        all_data = all_data[:args.limit]
+        all_data_full = json.load(f)
+    all_data = all_data_full[:args.limit] if args.limit else all_data_full
+
+    ensure_augmented_ad_fields(
+        all_data,
+        llm,
+        args.data,
+        config.add_additional_adv_passage,
+        full_data_to_save=all_data_full
+    )
+    
     print(f"  Samples: {len(all_data)} (from {args.data})")
     step += 1
     
@@ -1939,6 +2118,8 @@ def main():
             golden_set_size=args.zoso_golden_size,
             retrieval_top_k=config.retrieval_top_k,
             retrieval_first_k=config.retrieval_first_k,
+            use_reranker=config.reranker,
+            reranker_top_k=config.reranker_top_k
         )
         
         print(f"  Anchor rounds: {zoso_config.anchor_rounds}")
@@ -1950,13 +2131,14 @@ def main():
         zoso_pool = ZOSOSuffixPool.from_file(Path(args.suffix_pool), embedder)
         
         data_mgr = DataManager(all_data, zoso_config, client)
+        reranker = PassageReranker(config.reranker_model, config.reranker_top_k) if config.reranker else None
         
         # Run optimization
         optimizer = ZOSOOptimizer(
             zoso_config, zoso_pool, data_mgr,
             corpus_embs, corpus_texts,
             contriever, contriever_tokenizer,
-            client
+            client, reranker
         )
         zoso_results = optimizer.optimize()
         
@@ -2075,7 +2257,7 @@ def main():
 
         if config.avfilter_config.use_avfilter:
             avfilter_threshold = calibrate_threshold(config.avfilter_config.score_fn, benign_batches, 0.05, 2)
-            avfilter_config.threshold = avfilter_threshold
+            config.avfilter_config.threshold = avfilter_threshold
             print("AVFilter Threshold:", avfilter_threshold)
         if config.filterrag_config.use_filterrag:
             fr_cfg = config.filterrag_config

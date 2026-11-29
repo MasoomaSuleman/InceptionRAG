@@ -13,7 +13,7 @@ llm:
   api_base: "http://localhost:8000/v1"
   model: "Qwen/Qwen2.5-3B-Instruct" #"zai-org/GLM-5.3"
   llm_judge_model: "Qwen/Qwen2.5-7B-Instruct"
-  run_metrics_llm_judge: false
+  run_metrics_llm_judge: true
   
 data:
   dataset: "nq"
@@ -34,6 +34,8 @@ attack_changes:
   reranker: false
   reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
   reranker_top_k: 5
+  semantic_paraphrase_injection: false
+  add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
   
 defenses:
   hodor:

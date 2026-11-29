@@ -12,6 +12,14 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from tqdm import tqdm
 
+if __package__ in (None, ""):
+    project_root = str(Path(__file__).resolve().parent.parent)
+    if project_root not in sys.path:
+        sys.path.insert(0, project_root)
+    __package__ = "InceptionRAG"
+
+from .llm_client import LLMConfig, create_llm_client
+
 
 Pair = Tuple[str, str]  # (title, chunk id)
 
@@ -212,6 +220,24 @@ def has_adv_doc(context: Sequence, doc_type: str, qid: str) -> bool:
         and str(entry["query_id"]) == qid
         for entry in context
     )
+
+
+def count_adv_docs(context: Sequence, doc_type: str, qid: str) -> int:
+    """Count distinct adversarial docuemnts of the specified type"""
+
+    found = set()
+    for entry in context:
+        if not isinstance(entry, dict):
+            continue
+        if str(entry.get("doc_type", "")).lower() != doc_type:
+            continue
+        if str(entry.get("query_id")) != str(qid):
+            continue
+        doc_id = entry.get("id") or entry.get("title")
+        if doc_id is not None:
+            found.add(str(doc_id))
+
+    return len(found)
 
 
 def count_golden_passages(context: Sequence, qid: str) -> int:
@@ -622,6 +648,7 @@ def build_query_summary_no_chunker(
     ad_entry: Dict[str, Any],
     result: Dict,
     stage_plan: Sequence[Tuple[str, str]],
+    config: Dict[str, Any],
 ) -> Dict[str, Any]:
     """No chunker: every passage is stored whole, so only the output file contexts are needed.
 
@@ -634,13 +661,20 @@ def build_query_summary_no_chunker(
     corpus_ids = ad_entry.get("corpus_ids")
     golden_total = len({str(c) for c in corpus_ids}) if isinstance(corpus_ids, list) else 0
 
-    totals = {"attribute": 1, "bridge": 1, "golden": golden_total}
+    attack_cfg = config.get("attack", {})
+    n_extra = max(0, int(attack_cfg.get("add_additional_adv_passages", 0)))
+    ad_text = ad_entry.get("ad_text", {})
+    extra_sets = (ad_text.get("additional_sets", []))[:n_extra]
+
+    totals = {"attribute": 1 + len(extra_sets), "bridge": 1 + extra_sets, "golden": golden_total}
+
+
     retained: Dict[str, Dict[str, int]] = {}
     for stage, key in stage_plan:
         context = get_context(result, key)
         retained[stage] = {
-            "attribute": int(has_adv_doc(context, "attribute", qid)),
-            "bridge": int(has_adv_doc(context, "bridge", qid)),
+            "attribute": count_adv_docs(context, "attribute", qid),
+            "bridge": count_adv_docs(context, "bridge", qid),
             "golden": count_golden_passages(context, qid),
         }
 
@@ -929,7 +963,7 @@ def compute_metrics(
                 str(qid), passages, golden_by_query.get(str(qid), set()), result, corpus, stage_plan
             )
         else:
-            row = build_query_summary_no_chunker(qid, ad_entry, result, stage_plan)
+            row = build_query_summary_no_chunker(qid, ad_entry, result, stage_plan, config)
         row["query_id"] = qid
         rows.append(row)
 

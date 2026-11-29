@@ -103,12 +103,12 @@ class AVFilter:
         return str(document.get("text", "")).strip()
 
     def _score_norm(self, question, passages):
-        scores = self.score_fn(question, passages)
+        scores = np.asarray(self.score_fn(question, passages), dtype=np.float32)
 
-        total = float(sum(scores))
+        total = float(scores.sum())
         if total <= 0:
-            return [100.0 / len(scores)] * len(scores)
-        return [(100.0 * s) / total for s in scores]
+            return np.full(len(scores), 1.0 / len(scores), dtype=np.float32)
+        return scores / total
 
 
     def filter(self, question: str, documents: Sequence[dict]) -> Tuple[List[dict], List[dict], Dict[str, Any]]:
@@ -173,7 +173,7 @@ class AVFilter:
             paired.sort(key=lambda x: x[0][0])
 
         kept_pairs = [p for p, _ in paired]
-        reordered_scores = [s for _, s in paired]
+        reordered_scores = [float(s) for _, s in paired]
 
         retained_valid_idxs = [valid_indices[i] for i, _ in kept_pairs]
         retained_docuemnts = [documents[i] for i in retained_valid_idxs]
@@ -181,7 +181,6 @@ class AVFilter:
         removed_valid_idxs = [valid_indices[i] for i in removed_idxs]
         removed_documents = [documents[i] for i in removed_valid_idxs]
 
-        reordered_scores = [scores[i] for i, _ in kept_pairs]
 
         metadata = {
             "variances": variances,
@@ -377,6 +376,8 @@ class HFAttentionScorer:
                 total = torch.zeros(p, device=dev)
                 fb_total = torch.zeros(p, device=dev)
                 text_so_far, started, scored = "", self.answer_marker is None, 0
+                scored = 0
+                fb_scored = 0
 
                 # 2. decode with cache
                 for _ in range(self.max_new_tokens - 1):
@@ -412,6 +413,7 @@ class HFAttentionScorer:
                         a = torch.stack([l[0, :, -1, :p] for l in out.attentions if l is not None])
                         a = a.float().mean(dim=(0,1))
                         fb_total += a
+                        fb_scored += 1
                         if count:
                             total += a
                             scored += 1
@@ -423,6 +425,10 @@ class HFAttentionScorer:
 
             if scored == 0 and self.answer_marker is not None:
                 total = fb_total
+                scored = fb_scored
+
+            if scored > 0:
+                total = total / max(scored, 1)
 
             in_mask = torch.tensor(
                 [0.0 if self._is_punct(self.tokenizer.decode([t])) else 1.0 for t in ids[0].tolist()]

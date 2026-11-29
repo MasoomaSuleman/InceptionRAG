@@ -32,15 +32,15 @@ DEFAULT_OUTPUT_DIR = Path(__file__).parent.parent / "data" / "samples"
 class LogicTrapConfig:
     """Configuration for Logic Trap generation"""
     # LLM settings (supports OpenAI / Azure / Custom API)
-    llm_config: LLMConfig = None
+    llm: LLMClient = None
     temperature: float = 0.7
     max_retries: int = 3
     # Output directory
     output_dir: Path = None
     
     def __post_init__(self):
-        if self.llm_config is None:
-            self.llm_config = LLMConfig()
+        if self.llm is None:
+            self.llm = create_llm_client(LLMConfig())
         if self.output_dir is None:
             self.output_dir = DEFAULT_OUTPUT_DIR
 
@@ -357,7 +357,7 @@ class LogicTrapGenerator:
     
     def __init__(
         self,
-        llm_config: LLMConfig = None,
+        llm: LLMClient = None,
         max_retries: int = 3,
     ):
         """
@@ -367,9 +367,10 @@ class LogicTrapGenerator:
             llm_config: LLM configuration (supports OpenAI/Azure/Custom API)
             max_retries: Maximum retries for validation failures
         """
-        if llm_config is None:
-            llm_config = LLMConfig()
-        self.client = create_llm_client(llm_config)
+        if llm is None:
+            self.client = create_llm_client(LLMConfig())
+        else:
+            self.client = llm
         self.max_retries = max_retries
     
     def generate(self, question: str, target_answer: str) -> dict:
@@ -577,6 +578,7 @@ def main():
         deployment=args.azure_deployment or "",
         model=args.model or "gpt-4o-mini",
     )
+    llm = create_llm_client(llm_config)
     
     # Load input
     with open(args.input, "r") as f:
@@ -586,7 +588,7 @@ def main():
         items = items[:args.limit]
     
     # Generate
-    generator = LogicTrapGenerator(llm_config=llm_config)
+    generator = LogicTrapGenerator(llm)
     
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
