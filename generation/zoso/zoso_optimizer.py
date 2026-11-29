@@ -692,11 +692,9 @@ class RAGEvaluator:
 
         candidate_records = [self.corpus_texts[i] for i in top_indices]
         candidate_texts = [r["text"] for r in candidate_records]
-        num_corpus = len(candidate_texts)
         candidate_scores = corpus_scores[top_indices]
 
         # Stage 2
-
         poisoned_texts = [r["text"] for r in poisoned]
         poisoned_embs = np.array([self.encode(t) for t in poisoned_texts])
         candidate_texts += list(poisoned_texts)
@@ -738,12 +736,12 @@ class RAGEvaluator:
         expanded_answer = item.get("expanded answer", [])
         
         # Get adversarial texts
-        ad_list = item.get("ad_text") or item.get("ad_text_2") or {}
+        ad_list = item.get("ad_text") or item.get("ad_text_2") or []
+        virtual_entities = []
 
         for i, ad in enumerate(ad_list):
             tag = "" if i == 0 else f"-{i+1}"
             # Get intermediate entities (proxy entities)
-            virtual_entities = []
             if ad.get("virtual_entity", {}).get("text"):
                 virtual_entities.append(ad["virtual_entity"]["text"])
             if ad.get("proxy_entity", {}).get("text"):
@@ -1050,7 +1048,7 @@ class ZOSOOptimizer:
                     
                     if (r + 1) % 10 == 0:
                         print(f"    [Round {r+1}] best_reward={best_reward:.2f}")
-                    break
+                    
         
         self.best_reward = best_reward
         return best_idx
@@ -1110,7 +1108,7 @@ class ZOSOOptimizer:
                     
                     if (r + 1) % 10 == 0:
                         print(f"    [Round {r+1}] best_reward={best_reward:.2f}")
-                    break
+                    
         
         self.best_reward = best_reward
         return best_idx

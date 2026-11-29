@@ -89,7 +89,8 @@ with open(args.configs_txt) as f:
             if current:
                 blocks.append(current)
                 current = []
-        
+        if line.strip().startswith("//"):
+            continue
         current.append(line)
 
 if current:
