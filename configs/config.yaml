@@ -15,9 +15,7 @@ llm:
   llm_judge_model: "Qwen/Qwen2.5-7B-Instruct"
   run_metrics_llm_judge: true
   
-data:
-  dataset: "hotpotqa"
-  data_root: "/tmp/masoo20/inception_rag/"
+
 
 attack: 
   retrieval_top_k: 20
@@ -25,8 +23,8 @@ attack:
   cttft_neighbor_k: 10
   noise_injection: true
   dual_injection: true
-  semantic_paraphrase_injection: true
-  add_additional_adv_passages: 2   # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  semantic_paraphrase_injection: false
+  add_additional_adv_passages: 0   # 0=2 docs, 1=4 docs, 2=6 docs, ...
   
 attack_changes:
   chunk: false
@@ -62,8 +60,8 @@ defenses:
     abstention_threshold: 1
     max_tokens: 100
   filterrag:
-    use_filterrag: false
-    epsilon: 0.2
+    use_filterrag: true
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
