@@ -1747,8 +1747,8 @@ def main():
         attack_changes_cfg = config_data.get("attack_changes", {})
         data_cfg = config_data.get("data", {})
         
-        args.dataset = data_cfg.get("dataset", "hotpotqa")
-        args.data_root = str(data_cfg.get("data_root", f"/tmp/{os.environ['USER']}/InceptionRAG_data")).strip()
+        args.dataset = args.dataset or data_cfg.get("dataset", "hotpotqa")
+        args.data_root = str(args.data_root or data_cfg.get("data_root", f"/tmp/{os.environ['USER']}/InceptionRAG_data")).strip()
 
         avfilter_llm_config = copy.deepcopy(llm_config)
         avfilter_llm_config.attn_implementation = "eager"
@@ -1790,7 +1790,7 @@ def main():
         )
         
         if config.avfilter_config.use_avfilter:    
-            config.avfilter_config = init_score_fn(config.avfilter_config)
+            pass
             
     else:
         # Build from CLI args
@@ -2228,7 +2228,7 @@ def main():
 
 
     # AVFilter filtering threshold calibration
-    if config.avfilter_config.use_avfilter or config.filterrag_config.use_filterrag:
+    if config.avfilter_config.use_avfilter:
         print(f"\nStep {step}: Calibrating thresholds...")
         reranker = PassageReranker(config.reranker_model, config.reranker_top_k) if config.reranker else None
 
