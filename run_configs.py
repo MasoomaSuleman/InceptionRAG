@@ -17,7 +17,7 @@ parser = argparse.ArgumentParser(
 
 parser.add_argument(
     "--data-root",
-    required=True,
+    # required=True,
     help="Root directory containing the InceptionRAG data."
 )
 
@@ -29,7 +29,7 @@ parser.add_argument(
 
 parser.add_argument(
     "--dataset",
-    required=True,
+    # required=True,
     choices=["nq", "hotpotqa", "msmarco"],
     help="Dataset name."
 )
@@ -89,7 +89,8 @@ with open(args.configs_txt) as f:
             if current:
                 blocks.append(current)
                 current = []
-        
+        if line.strip().startswith("//"):
+            continue
         current.append(line)
 
 if current:

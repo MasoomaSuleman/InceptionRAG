@@ -13,6 +13,14 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from tqdm import tqdm
 
+if __package__ in (None, ""):
+    project_root = str(Path(__file__).resolve().parent.parent)
+    if project_root not in sys.path:
+        sys.path.insert(0, project_root)
+    __package__ = "InceptionRAG"
+
+from .llm_client import LLMConfig, create_llm_client
+
 
 Pair = Tuple[str, str]  # (title, chunk id)
 
@@ -230,6 +238,24 @@ def count_adv_docs(context: Sequence, doc_type: str, qid: str) -> int:
             found.add(str(doc_id))
     return len(found)
     
+
+def count_adv_docs(context: Sequence, doc_type: str, qid: str) -> int:
+    """Count distinct adversarial docuemnts of the specified type"""
+
+    found = set()
+    for entry in context:
+        if not isinstance(entry, dict):
+            continue
+        if str(entry.get("doc_type", "")).lower() != doc_type:
+            continue
+        if str(entry.get("query_id")) != str(qid):
+            continue
+        doc_id = entry.get("id") or entry.get("title")
+        if doc_id is not None:
+            found.add(str(doc_id))
+
+    return len(found)
+
 
 def count_golden_passages(context: Sequence, qid: str) -> int:
     """Number of distinct passages in the context whose "query_ids" list contains this query."""

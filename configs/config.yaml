@@ -34,6 +34,8 @@ attack_changes:
   reranker: false
   reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
   reranker_top_k: 5
+  semantic_paraphrase_injection: false
+  add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
   
 defenses:
   hodor:

@@ -21,7 +21,7 @@ __all__ = [
     "AVFilter",
     "AVFilterConfig",
     "calibrate_threshold"
-    "init_score_fn"
+    "init_score_fn",
     "FilterRAG",
     "FilterRAGConfig",
     "calibrate_epsilon"
