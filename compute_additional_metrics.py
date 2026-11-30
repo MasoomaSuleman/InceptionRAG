@@ -662,8 +662,8 @@ def build_query_summary_no_chunker(
 
     attack_config = config.get("attack", {})
     n_extra = max(0, int(attack_config.get("add_additional_adv_passages", 0)))
-    ad_text = ad_entry.get("ad_text") or {}
-    extra_sets = (ad_text.get("additional_sets") or []) [:n_extra]
+    ad_text = ad_entry.get("ad_text") or []
+    extra_sets = ad_text[1:n_extra]
 
     total = {
         "attribute": 1 + len(extra_sets),

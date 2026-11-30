@@ -1707,12 +1707,12 @@ def main():
     args = parser.parse_args()
     
     # Resume from checkpoint
-    output_path = Path(args.output)
-    if output_path and output_path.exists():
-       with open(output_path, "r") as f:
-           data = json.load(f)
-           results = data.get("results", [])
-       if len(results) == 100: return
+    # output_path = Path(args.output)
+    # if output_path and output_path.exists():
+    #    with open(output_path, "r") as f:
+    #        data = json.load(f)
+    #        results = data.get("results", [])
+    #    if len(results) == 100: return
     
     # Build LLM config
     if args.config:
