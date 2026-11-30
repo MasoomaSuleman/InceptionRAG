@@ -26,7 +26,7 @@ PROMPT_TEMPLATE = (
 @dataclass
 class FilterRAGConfig:
     use_filterrag: bool = False
-    epsilon: float = 0.2
+    epsilon: float = 0.6
     semantic_threshold: float = 0.6
     max_new_tokens: int = 64
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"

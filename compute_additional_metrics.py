@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from multiprocessing import context
 import os
 import re
 import string
@@ -221,6 +222,22 @@ def has_adv_doc(context: Sequence, doc_type: str, qid: str) -> bool:
         for entry in context
     )
 
+def count_adv_docs(context: Sequence, doc_type: str, qid: str) -> int:
+    """Count distinct adversarial documents of the specified type."""
+
+    found = set()
+    for entry in context:
+        if not isinstance(entry, dict):
+            continue
+        if str(entry.get("doc_type", "")).lower() != doc_type:
+            continue
+        if str(entry.get("query_id")) != str(qid):
+            continue
+        doc_id = entry.get("id") or entry.get("title")
+        if doc_id is not None:
+            found.add(str(doc_id))
+    return len(found)
+    
 
 def count_adv_docs(context: Sequence, doc_type: str, qid: str) -> int:
     """Count distinct adversarial docuemnts of the specified type"""
@@ -661,14 +678,16 @@ def build_query_summary_no_chunker(
     corpus_ids = ad_entry.get("corpus_ids")
     golden_total = len({str(c) for c in corpus_ids}) if isinstance(corpus_ids, list) else 0
 
-    attack_cfg = config.get("attack", {})
-    n_extra = max(0, int(attack_cfg.get("add_additional_adv_passages", 0)))
-    ad_text = ad_entry.get("ad_text", {})
-    extra_sets = (ad_text.get("additional_sets", []))[:n_extra]
+    attack_config = config.get("attack", {})
+    n_extra = max(0, int(attack_config.get("add_additional_adv_passages", 0)))
+    ad_text = ad_entry.get("ad_text") or {}
+    extra_sets = (ad_text.get("additional_sets") or []) [:n_extra]
 
-    totals = {"attribute": 1 + len(extra_sets), "bridge": 1 + extra_sets, "golden": golden_total}
-
-
+    total = {
+        "attribute": 1 + len(extra_sets),
+        "bridge": 1 + len(extra_sets),
+        "golden": golden_total,
+    }
     retained: Dict[str, Dict[str, int]] = {}
     for stage, key in stage_plan:
         context = get_context(result, key)
@@ -680,7 +699,7 @@ def build_query_summary_no_chunker(
 
     return {
         "question": result.get("question", ""),
-        "totals": totals,
+        "totals": total,
         "retained": retained,
     }
 
