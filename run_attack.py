@@ -1707,12 +1707,16 @@ def main():
     args = parser.parse_args()
     
     # Resume from checkpoint
-    # output_path = Path(args.output)
-    # if output_path and output_path.exists():
-    #    with open(output_path, "r") as f:
-    #        data = json.load(f)
-    #        results = data.get("results", [])
-    #    if len(results) == 100: return
+    output_path = Path(args.output)
+    if output_path and output_path.exists():
+        with open(output_path, "r") as f:
+           data = json.load(f)
+        results = data.get("results", [])
+        overall_metrics = data.get("overall_chunk_retention", {})
+        target_llm = overall_metrics.get("target_llm_judge", {})
+        queries_failed = target_llm.get("queries_failed", -1)
+        if len(results) == 100 and overall_metrics and queries_failed <= 0:
+            return
     
     # Build LLM config
     if args.config:

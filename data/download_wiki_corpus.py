@@ -211,7 +211,8 @@ def golden_passages(root, dataset):
                         "doc_type": "golden",
                         "text": passage,
                     })
-        
+
+        golden_output.parent.mkdir(parents=True, exist_ok=True)
         with open(golden_output, "w", encoding="utf-8") as f:
             for doc in goldens:
                 f.write(json.dumps(doc, ensure_ascii=False) + "\n")
