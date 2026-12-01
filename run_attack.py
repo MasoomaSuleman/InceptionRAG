@@ -1610,9 +1610,10 @@ def add_metrics(
     
     for res in output.get("results", []):
         qid = res.get("id", "")
-        query_metrics = query_metrics_mapping[qid]
-        res["chunk_retention"] = query_metrics.get("chunk_retention", {})
-        res["llm_judge_metrics"] = query_metrics.get("LLM_as_judge_additional_metrics", "")
+        if qid in query_metrics_mapping.keys():
+            query_metrics = query_metrics_mapping[qid]
+            res["chunk_retention"] = query_metrics.get("chunk_retention", {})
+            res["llm_judge_metrics"] = query_metrics.get("LLM_as_judge_additional_metrics", "")
         
     new_output = {
         "config": output.get("config", {}),
@@ -1751,7 +1752,11 @@ def main():
         overall_metrics = data.get("overall_chunk_retention", {})
         target_llm = overall_metrics.get("target_llm_judge", {})
         queries_failed = target_llm.get("queries_failed", -1)
-        if len(results) == 100 and overall_metrics and queries_failed <= 0:
+        chunk_retention = overall_metrics.get("chunk_retention", {})
+        first_k = chunk_retention.get("first_k_retrieval", {})
+        golden = first_k.get("golden_chunk_retention_rate")
+
+        if len(results) == 100 and overall_metrics and queries_failed <= 0 and golden is not None:
             return
     
     # Build LLM config

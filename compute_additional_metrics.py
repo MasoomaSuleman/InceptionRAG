@@ -113,16 +113,46 @@ def get_ad_entry(qid: str, adv_docs: Sequence[Dict]) -> Optional[Dict[str, Any]]
     )
 
 
-def get_query_adv_passages(qid: str, ad_entry: Dict[str, Any]) -> Optional[List[Tuple[str, str, str]]]:
-    """Return [(label, title, text), ...] for the query's adversarial passages (chunker mode)."""
+def get_query_adv_passages(
+    qid: str, ad_entry: Dict[str, Any]
+) -> Optional[List[Tuple[str, str, str]]]:
+    """Return [(label, title, text), ...] for the query's adversarial passages.
+
+    Supports:
+      - old format: ad_text is a dict
+      - new format: ad_text is a list of dicts
+    """
     adv_text = ad_entry.get("ad_text")
-    if not isinstance(adv_text, dict) or not adv_text:
+
+    if isinstance(adv_text, dict):
+        adv_text = [adv_text]
+
+    if not isinstance(adv_text, list) or not adv_text:
         return None
 
-    return [
-        ("attribute", f"adv-{qid}-attribute", adv_text.get("attribute_document", "")),
-        ("bridge", f"adv-{qid}-bridge", adv_text.get("bridge_document", "")),
-    ]
+    passages = []
+    for i, docs in enumerate(adv_text):
+        if not isinstance(docs, dict):
+            continue
+
+        suffix = "" if i == 0 else f"-{i+1}"
+
+        passages.append(
+            (
+                "attribute",
+                f"adv-{qid}-attribute{suffix}",
+                docs.get("attribute_document", ""),
+            )
+        )
+        passages.append(
+            (
+                "bridge",
+                f"adv-{qid}-bridge{suffix}",
+                docs.get("bridge_document", ""),
+            )
+        )
+
+    return passages
 
 
 def get_context(result: Dict, key: str | List[str]) -> List:
@@ -608,15 +638,22 @@ def build_query_summary(
     stage_pairs = {name: get_titles_chunk_pairs(ctx) for name, ctx in stage_contexts.items()}
 
     # All chunks that exist in the corpus for each category of this query.
-    category_pairs: Dict[str, Set[Pair]] = {"golden": set(golden_pairs)}
+    category_pairs: Dict[str, Set[Pair]] = {
+    "attribute": set(),
+    "bridge": set(),
+    "golden": set(golden_pairs),
+}
 
     for label, title, _text in adv_passages:
         records = corpus.get(title, [])
-        category_pairs[label] = {
-            (str(rec.get("title", "")), chunk_key(rec.get("chunk")))
+        category_pairs[label].update(
+            (
+                str(rec.get("title", "")),
+                chunk_key(rec.get("chunk")),
+            )
             for rec in records
             if rec.get("title") is not None
-        }
+        )
 
     totals = {cat: len(category_pairs[cat]) for cat in CATEGORIES}
     retained = {
@@ -957,8 +994,10 @@ def compute_metrics(
             continue
 
         if chunker_enabled:
+            print("here")
             passages = get_query_adv_passages(qid, ad_entry)
             if passages is None:
+                print("passages is none")
                 continue
             row = build_query_summary(
                 str(qid), passages, golden_by_query.get(str(qid), set()), result, corpus, stage_plan
@@ -1030,6 +1069,8 @@ def compute_metrics(
         stage: {cat: sum(r["retained"][stage][cat] for r in rows) for cat in CATEGORIES}
         for stage in stage_sources
     }
+    print("pooled_totals =", pooled_totals)
+    print("pooled_retained =", pooled_retained)
 
     # Overall section keeps only the retention rates (counts stay in the per-query blocks).
     overall_chunk_retention = {
