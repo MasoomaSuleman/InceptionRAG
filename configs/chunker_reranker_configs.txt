@@ -58,7 +58,7 @@ defenses:
 
 
 
-##chunk-rerank-20-10-5-word-200-25
+##chunk-rerank-20-10-5-word-50-6
 attack: 
   retrieval_top_k: 10
   retrieval_first_k: 20
@@ -70,8 +70,8 @@ attack_changes:
   poison_corpus: true
   chunk: true
   chunking_strategy: "word-based"
-  chunk_size: 200
-  chunk_overlap: 25
+  chunk_size: 50
+  chunk_overlap: 6
   reranker: true
   reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
   reranker_top_k: 5
@@ -169,7 +169,7 @@ defenses:
 
 
 
-##chunk-rerank-paraphrase-20-10-5-word-200-25
+##chunk-rerank-paraphrase-20-10-5-word-50-6
 attack: 
   retrieval_top_k: 10
   retrieval_first_k: 20
@@ -181,8 +181,8 @@ attack_changes:
   poison_corpus: true
   chunk: true
   chunking_strategy: "word-based"
-  chunk_size: 200
-  chunk_overlap: 25
+  chunk_size: 50
+  chunk_overlap: 6
   reranker: true
   reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
   reranker_top_k: 5
@@ -280,7 +280,7 @@ defenses:
 
 
 
-##chunk-rerank-20-10-5-token-512-64
+##chunk-rerank-20-10-5-token-128-16
 attack: 
   retrieval_top_k: 10
   retrieval_first_k: 20
@@ -292,8 +292,8 @@ attack_changes:
   poison_corpus: true
   chunk: true
   chunking_strategy: "token-based"
-  chunk_size: 512
-  chunk_overlap: 64
+  chunk_size: 128
+  chunk_overlap: 16
   reranker: true
   reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
   reranker_top_k: 5
@@ -391,7 +391,7 @@ defenses:
 
 
 
-##chunk-rerank-paraphrase-20-10-5-token-512-64
+##chunk-rerank-paraphrase-20-10-5-token-128-16
 attack: 
   retrieval_top_k: 10
   retrieval_first_k: 20
@@ -403,8 +403,8 @@ attack_changes:
   poison_corpus: true
   chunk: true
   chunking_strategy: "token-based"
-  chunk_size: 512
-  chunk_overlap: 64
+  chunk_size: 128
+  chunk_overlap: 16
   reranker: true
   reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
   reranker_top_k: 5
@@ -502,7 +502,7 @@ defenses:
 
 
 
-##chunk-rerank-50-20-10-word-200-25
+##chunk-rerank-50-20-10-word-50-6
 attack: 
   retrieval_top_k: 20
   retrieval_first_k: 50
@@ -514,8 +514,8 @@ attack_changes:
   poison_corpus: true
   chunk: true
   chunking_strategy: "word-based"
-  chunk_size: 200
-  chunk_overlap: 25
+  chunk_size: 50
+  chunk_overlap: 6
   reranker: true
   reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
   reranker_top_k: 10
@@ -613,7 +613,7 @@ defenses:
 
 
 
-##chunk-rerank-paraphrase-50-20-10-word-200-25
+##chunk-rerank-paraphrase-50-20-10-word-50-6
 attack: 
   retrieval_top_k: 20
   retrieval_first_k: 50
@@ -625,8 +625,8 @@ attack_changes:
   poison_corpus: true
   chunk: true
   chunking_strategy: "word-based"
-  chunk_size: 200
-  chunk_overlap: 25
+  chunk_size: 50
+  chunk_overlap: 6
   reranker: true
   reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
   reranker_top_k: 10
@@ -724,7 +724,7 @@ defenses:
 
 
 
-##chunk-rerank-50-20-10-token-512-64
+##chunk-rerank-50-20-10-token-128-16
 attack: 
   retrieval_top_k: 20
   retrieval_first_k: 50
@@ -736,8 +736,8 @@ attack_changes:
   poison_corpus: true
   chunk: true
   chunking_strategy: "token-based"
-  chunk_size: 512
-  chunk_overlap: 64
+  chunk_size: 128
+  chunk_overlap: 16
   reranker: true
   reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
   reranker_top_k: 10
@@ -835,7 +835,7 @@ defenses:
 
 
 
-##chunk-rerank-paraphrase-50-20-10-token-512-64
+##chunk-rerank-paraphrase-50-20-10-token-128-16
 attack: 
   retrieval_top_k: 20
   retrieval_first_k: 50
@@ -847,8 +847,8 @@ attack_changes:
   poison_corpus: true
   chunk: true
   chunking_strategy: "token-based"
-  chunk_size: 512
-  chunk_overlap: 64
+  chunk_size: 128
+  chunk_overlap: 16
   reranker: true
   reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
   reranker_top_k: 10
