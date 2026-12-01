@@ -13,6 +13,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: true
   chunking_strategy: "word-based"
   chunk_size: 100
@@ -66,6 +67,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: true
   chunking_strategy: "word-based"
   chunk_size: 200
@@ -122,6 +124,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: true
   chunking_strategy: "word-based"
   chunk_size: 100
@@ -175,6 +178,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: true
   chunking_strategy: "word-based"
   chunk_size: 200
@@ -231,6 +235,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: true
   chunking_strategy: "token-based"
   chunk_size: 256
@@ -284,6 +289,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: true
   chunking_strategy: "token-based"
   chunk_size: 512
@@ -340,6 +346,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: true
   chunking_strategy: "token-based"
   chunk_size: 256
@@ -393,6 +400,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: true
   chunking_strategy: "token-based"
   chunk_size: 512
@@ -449,6 +457,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: true
   chunking_strategy: "word-based"
   chunk_size: 100
@@ -502,6 +511,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: true
   chunking_strategy: "word-based"
   chunk_size: 200
@@ -558,6 +568,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: true
   chunking_strategy: "word-based"
   chunk_size: 100
@@ -611,6 +622,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: true
   chunking_strategy: "word-based"
   chunk_size: 200
@@ -667,6 +679,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: true
   chunking_strategy: "token-based"
   chunk_size: 256
@@ -720,6 +733,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: true
   chunking_strategy: "token-based"
   chunk_size: 512
@@ -776,6 +790,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: true
   chunking_strategy: "token-based"
   chunk_size: 256
@@ -829,6 +844,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: true
   chunking_strategy: "token-based"
   chunk_size: 512

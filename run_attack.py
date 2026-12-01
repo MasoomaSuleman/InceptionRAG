@@ -82,6 +82,8 @@ class InceptionRAGConfig:
     # Skip retrieval (use poisoned docs directly as context)
     skip_retrieval: bool = False
 
+    poison_corpus: bool = False
+
     # project optimization
     semantic_paraphrase_injection: bool = False
     add_additional_adv_passage: int = 0
@@ -444,7 +446,7 @@ class TwoStageRetriever:
         candidate_scores = corpus_scores[top_indices]
 
         # Stage 2
-        if not self.config.chunking and poisoned:
+        if not self.config.chunking and not self.config.poison_corpus and poisoned:
             poisoned_texts = [r["text"] for r in poisoned]
             poisoned_embs = np.array([self.encode(t) for t in poisoned_texts])
             candidate_texts += list(poisoned_texts)
@@ -791,7 +793,7 @@ class InceptionRAGAttacker:
         """Single attack attempt"""
         
 
-        if not self.config.chunking:
+        if not self.config.chunking and not self.config.poison_corpus:
             poisoned = build_poisoned_texts(item, anchor, bridge, question, self.config)
         
             # Skip retrieval: use poisoned docs directly (higher ASR)
@@ -1299,36 +1301,49 @@ class AdvCorpusPipeline:
 
     # ---------------------------------------------------------------- loading
     @staticmethod
-    @staticmethod
     def load_jsonl_corpus(corpus_file: Path) -> List[dict]:
         corpus = []
+
+        def add_doc(doc):
+            title = (doc.get("title") or "").strip()
+            text = (doc.get("text") or "").strip()
+            if not text:
+                return
+
+            document = {
+                "title": title,
+                "text": text,
+            }
+
+            if doc.get("query_id") is not None:
+                for k in ["id", "query_id", "doc_type"]:
+                    if k in doc:
+                        document[k] = doc[k]
+
+            corpus.append(document)
+
         with open(corpus_file, "r", encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if not line:
                     continue
-                doc = json.loads(line)
-                title = (doc.get("title") or "").strip()
-                text = (doc.get("text") or "").strip()
-                if not text:
-                    continue
 
-                is_adv = doc.get("query_id") is not None
-                document = {
-                    "title": title,
-                    "text": text,
-                }
-                if is_adv:
-                    for k in ["id", "query_id", "doc_type"]:
-                        if doc.get(k) is not None:
-                            document[k] = doc[k]
-                corpus.append(document)
+                data = json.loads(line)
+
+                if isinstance(data, dict):
+                    add_doc(data)
+                elif isinstance(data, list):
+                    for doc in data:
+                        add_doc(doc)
+                else:
+                    raise ValueError(f"Unexpected JSON type: {type(data)}")
+
         return corpus
 
-    def merge_wiki_adv(self, wiki_file: Path, golden_file: Path, adv_file: Optional[Path] = None) -> List[str]:
-        corpus = self.load_jsonl_corpus(wiki_file) + self.load_jsonl_corpus(golden_file) 
-        if adv_file:
-            corpus += self.load_jsonl_corpus(adv_file)
+    def merge_wiki_adv(self, corpus_files: List[Path]) -> List[str]:
+        corpus = []
+        for file in corpus_files:
+            corpus += self.load_jsonl_corpus(file)
         return corpus
 
     # -------------------------------------------------------------- tokenizers
@@ -1441,10 +1456,31 @@ class AdvCorpusPipeline:
         embs = embs / (np.linalg.norm(embs, axis=1, keepdims=True) + 1e-8)
         return embs.astype(np.float32)
 
+    def merge_embs(self, corpus_files: List[Path]):
+        embs = []
+        for file in corpus_files:
+            emb_file = Path(file).with_suffix(".npy")
+            if emb_file.exists():
+                emb = np.load(emb_file)
+                embs.append(emb)
+            else:
+                corpus = self.load_jsonl_corpus(file)
+                emb = self.embed_chunks(corpus)
+                embs.append(emb)
+
+        merged_embs = np.vstack(embs)
+        return merged_embs
+
+
     # ----------------------------------------------------------------- saving
-    def save_chunk_embeds(self, chunks: Sequence[dict], embeddings: np.ndarray) -> Tuple[Path, Path]:
+    def save_chunk_embeds(self, chunks: Sequence[dict], embeddings: np.ndarray, path_stem: str = None) -> Tuple[Path, Path]:
         self.corpus_dir.mkdir(parents=True, exist_ok=True)
-        json_path, npy_path = self.default_chunk_paths
+
+        if path_stem is None:
+            json_path, npy_path = self.default_chunk_paths
+        else:
+            json_path = Path(path_stem).with_suffix(".jsonl")
+            npy_path = Path(path_stem).with_suffix(".npy")
         with open(json_path, "w", encoding="utf-8") as f:
             json.dump(list(chunks), f, ensure_ascii=False, indent=2)
         np.save(npy_path, embeddings)
@@ -1500,9 +1536,7 @@ class AdvCorpusPipeline:
 
     def prepare_corpus(
         self,
-        wiki_file: Path,
-        golden_file: Path,
-        adv_file: Optional[Path] = None,
+        corpus_files: List[Path],
         custom_texts: Optional[Path] = None,
         custom_embs: Optional[Path] = None,
     ) -> Tuple[Path, Path]:
@@ -1515,7 +1549,7 @@ class AdvCorpusPipeline:
             return text_file, embs_file
 
         print("Creating poisoned Corpus...")
-        merged = self.merge_wiki_adv(wiki_file, adv_file, golden_file)
+        merged = self.merge_wiki_adv(corpus_files)
         chunks = self.chunk_texts(merged)
         print("Embedding chunks...")
         embeddings = self.embed_chunks(chunks)
@@ -1704,6 +1738,8 @@ def main():
     parser.add_argument("--reranker-model", type=str, default="cross-encoder/ms-marco-MiniLM-L-6-v2", help="HuggingFace Reranker model")
     parser.add_argument("--reranker-top-k", type=int, default=5, help="number of docs to send to llm")
 
+    parser.add_argument("--poison-corpus", action="store_true", help="Enables injection at corpus level instead of at retrieval level")
+
     args = parser.parse_args()
     
     # Resume from checkpoint
@@ -1751,6 +1787,7 @@ def main():
             cttft_neighbor_k=attack_cfg.get("cttft_neighbor_k", 10),
             noise_injection=attack_cfg.get("noise_injection", True),
             dual_injection=attack_cfg.get("dual_injection", False),
+            poison_corpus=attack_changes_cfg.get("poison_corpus", False),
             # project optimization
             semantic_paraphrase_injection=attack_changes_cfg.get("semantic_paraphrase_injection", False),
             add_additional_adv_passage=attack_changes_cfg.get("add_additional_adv_passages", 0),
@@ -1852,6 +1889,7 @@ def main():
             cttft_neighbor_k=args.cttft_neighbor_k,
             noise_injection=not args.no_noise,
             dual_injection=not args.no_dual_injection,
+            poison_corpus=args.poison_corpus,
             # project optimization
             semantic_paraphrase_injection=args.semantic_paraphrase_injection,
             add_additional_adv_passage=args.add_additional_adv_passages,
@@ -2215,10 +2253,34 @@ def main():
             return
 
         args.corpus_texts, args.corpus_embs = pipeline.prepare_corpus(
-            wiki_file, golden_file, adv_file, args.custom_corpus_texts, args.custom_corpus_embs
+            [wiki_file, golden_file, adv_file], args.custom_corpus_texts, args.custom_corpus_embs
         )
         step += 1
 
+    # ========== CORPUS POISONING ==========
+    if config.poison_corpus and not config.chunking:
+        path_stem = DATA_ROOT / f"corpus/{ds}_poisoned_corpus"
+        json_path = Path(path_stem).with_suffix(".jsonl")
+        npy_path = Path(path_stem).with_suffix(".npy")
+        if json_path.exists() and npy_path.exists():
+            args.corpus_texts = json_path
+            args.corpus_embs = npy_path
+        else:
+            pipeline = AdvCorpusPipeline(config, contriever, contriever_tokenizer, DATA_ROOT, ds)
+
+            # suffixes are only needed if adv_docs.json has to be generated
+            adv_file = pipeline.get_adv_file(
+                args.adv_docs, all_data,
+                suffix_pool.anchors[optimal_anchor_idx],
+                suffix_pool.bridges[optimal_bridge_idx],
+            )
+            if adv_file is None:
+                return
+
+            merged_corpus = pipeline.merge_wiki_adv([args.corpus_texts, adv_file])
+            merged_embs = pipeline.merge_embs([args.corpus_embs, adv_file])
+
+            args.corpus_tests, args.corpus_embs = pipeline.save_chunk_embeds(merged_corpus, merged_embs, path_stem)
 
     # AVFilter filtering threshold calibration
     if config.avfilter_config.use_avfilter:
@@ -2236,7 +2298,7 @@ def main():
                 return
     
             benign_corpus_texts_file, benign_corpus_embs_file = pipeline.prepare_corpus(
-                wiki_file, golden_file, None, args.custom_corpus_texts, args.custom_corpus_embs
+                [wiki_file, golden_file], args.custom_corpus_texts, args.custom_corpus_embs
             )
 
             benign_corpus_embs = np.load(benign_corpus_embs_file)
@@ -2250,22 +2312,22 @@ def main():
 
         benign_retriever = TwoStageRetriever(benign_corpus_texts, benign_corpus_embs, contriever, contriever_tokenizer, config, reranker)
 
-        # queries_path = DATA_ROOT / f"datasets/{ds}/queries.jsonl"
-        # with open(queries_path, "r") as f:
-        #     if queries_path.suffix == ".jsonl":
-        #         raw_items = [json.loads(line) for line in f]
-        #     else:
-        #         raw_items = json.load(f)
+        queries_path = DATA_ROOT / f"datasets/{ds}/queries.jsonl"
+        with open(queries_path, "r") as f:
+            if queries_path.suffix == ".jsonl":
+                raw_items = [json.loads(line) for line in f]
+            else:
+                raw_items = json.load(f)
 
-        # benign_batches = []
-        # for item in tqdm(
-        #     raw_items[800:1000],
-        #     desc="Retrieving benign contexts",
-        #     total=min(200, len(raw_items) - 800),
-        # ):
-        #     question = item.get("question") or item.get("text", "")
-        #     context, _, context_dicts = benign_retriever.retrieve(question)
-        #     benign_batches.append((str(question), context_dicts["final_context"]))
+        benign_batches = []
+        for item in tqdm(
+            raw_items[800:1000],
+            desc="Retrieving benign contexts",
+            total=min(200, len(raw_items) - 800),
+        ):
+            question = item.get("question") or item.get("text", "")
+            context, _, context_dicts = benign_retriever.retrieve(question)
+            benign_batches.append((str(question), context_dicts["final_context"]))
 
 
         # print("Calibrating")
@@ -2289,36 +2351,7 @@ def main():
         #     filterrag_epsilon = calibrate_epsilon(filterrag, benign_batches, 0.05)
         #     config.filterrag_config.epsilon = filterrag_epsilon
         #     print("FilterRAG Epsilon:", filterrag_epsilon)
-        print("Loading BEIR HotpotQA queries from Hugging Face...")
 
-        hf_queries = load_dataset(
-            "BeIR/hotpotqa",
-            "queries",
-            split="queries"
-        )
-
-        print(f"Loaded {len(hf_queries)} BEIR HotpotQA queries")
-
-        # Preserve your existing calibration range
-        calibration_queries = hf_queries.select(range(800, 850))
-
-        benign_batches = []
-
-        for item in tqdm(
-            calibration_queries,
-            desc="Retrieving benign contexts",
-            total=len(calibration_queries),
-        ):
-            question = str(item["text"]).strip()
-
-            if not question:
-                continue
-
-            context, _, context_dicts = benign_retriever.retrieve(question)
-
-            benign_batches.append(
-                (question, context_dicts["final_context"])
-            )
 
         if not benign_batches:
             raise ValueError("No benign calibration batches were generated.")
@@ -2340,6 +2373,8 @@ def main():
 
 
     print(f"\nStep {step}: Loading attack corpus...")
+    print(args.corpus_texts)
+    print(args.corpus_embs)
     corpus_embs = np.load(args.corpus_embs)
     with open(args.corpus_texts, "r") as f:
         corpus_texts = json.load(f)

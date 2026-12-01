@@ -81,9 +81,14 @@ blocks = []
 current = []
 
 with open(args.configs_txt) as f:
+    start_found = False
     for line in f:
         # Remove newline and convert any tabs to spaces
         line = line.rstrip("\n").expandtabs(2)
+        if not start_found and not line.startswith("##"):
+            continue
+        if not start_found and line.startswith("##"):
+            start_found = True
 
         if line.strip().startswith("##"):
             if current:

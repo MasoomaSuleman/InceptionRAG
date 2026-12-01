@@ -10,6 +10,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: false
   chunking_strategy: "token-based"
   chunk_size: 512
@@ -63,6 +64,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: false
   chunking_strategy: "token-based"
   chunk_size: 512
@@ -116,6 +118,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: false
   chunking_strategy: "token-based"
   chunk_size: 512
@@ -169,6 +172,7 @@ attack:
   dual_injection: true
   
 attack_changes:
+  poison_corpus: true
   chunk: false
   chunking_strategy: "token-based"
   chunk_size: 512
