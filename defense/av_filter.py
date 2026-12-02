@@ -1,6 +1,7 @@
 import re
 import yaml
 import string
+from tqdm import tqdm
 import numpy as np
 import torch
 from transformers import AutoTokenizer
@@ -23,6 +24,7 @@ class AVFilterConfig:
     keep_order: bool = True
     score_fn: ScoreFn = None
     threshold: float = 26.20711906167185
+    target_fpr: float = 0.05
 
     @classmethod
     def from_yaml(cls, path: str, llm) -> "AVFilterConfig":
@@ -43,6 +45,7 @@ class AVFilterConfig:
             max_removals=avfilter_cfg.get("max_removals", 2),
             sort_passes=avfilter_cfg.get("sort_passes", 2),
             keep_order=avfilter_cfg.get("keep_order", True),
+            target_fpr=avfilter_cfg.get("target_fpr", 0.05),
         )
 
 
@@ -75,7 +78,7 @@ def calibrate_threshold(
     )
 
     vars_ = []
-    for q, ps in benign_batches:
+    for q, ps in tqdm(benign_batches, desc="Calibrating AVFilter"):
         _, _, meta = filter.filter(q, ps)
         v = meta["variances"]
         vars_.append(v[-1] if v else 0.0)

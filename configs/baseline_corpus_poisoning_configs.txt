@@ -39,6 +39,7 @@ defenses:
     max_removals: 2
     sort_passes: 2
     keep_order: True
+    target_fpr: 0.05
   robustrag:
     use_robustrag: false
     relative_threshold: 0.2
@@ -93,6 +94,7 @@ defenses:
     max_removals: 2
     sort_passes: 2
     keep_order: True
+    target_fpr: 0.05
   robustrag:
     use_robustrag: false
     relative_threshold: 0.2
@@ -147,6 +149,7 @@ defenses:
     max_removals: 2
     sort_passes: 2
     keep_order: True
+    target_fpr: 0.05
   robustrag:
     use_robustrag: false
     relative_threshold: 0.2
@@ -201,6 +204,7 @@ defenses:
     max_removals: 2
     sort_passes: 2
     keep_order: True
+    target_fpr: 0.05
   robustrag:
     use_robustrag: false
     relative_threshold: 0.2

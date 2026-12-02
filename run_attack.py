@@ -1713,6 +1713,7 @@ def main():
     parser.add_argument("--avfilter-max-removal", type=int, default=2, help="number of adversarial documents per query")
     parser.add_argument("--avfilter-sort-passes", type=int, default=2, help="how many times to initially sort the documents based on attention scores")
     parser.add_argument("--avfilter-no-keep-order", action="store_true", help="Whether to keep the defended documents in their original input order")
+    parser.add_argument("--avfilter-target-fpr", type=float, default=0.05, help="How strictly threshold should be calibrated (smaller = more strict)")
 
     # 4. FilterRAG
     parser.add_argument("--use-filterrag", action="store_true", help="Enable FilterRAG defense")
@@ -1811,7 +1812,8 @@ def main():
             from types import SimpleNamespace
             avfilter_llm_client = SimpleNamespace(_tokenizer=None, _model=None)
         avfilter_config = AVFilterConfig.from_yaml(args.config, avfilter_llm_client)
-
+        if use_avf:
+            avfilter_config = init_score_fn(avfilter_config)
 
         # Full config
         config = InceptionRAGConfig(
@@ -1898,6 +1900,7 @@ def main():
                 max_removals=args.avfilter_max_removal,
                 sort_passes=args.avfilter_sort_passes,
                 keep_order=not args.avfilter_no_keep_order,
+                target_fpr=args.avfilter_target_fpr,
             )
             avfilter_config = init_score_fn(avfilter_config)
         else:
@@ -2310,18 +2313,18 @@ def main():
             pipeline = AdvCorpusPipeline(config, contriever, contriever_tokenizer, DATA_ROOT, ds)
 
             # suffixes are only needed if adv_docs.json has to be generated
-            adv_file = pipeline.get_adv_file(
+            adv_doc = pipeline.get_adv_file(
                 args.adv_docs, all_data,
                 suffix_pool.anchors[optimal_anchor_idx],
                 suffix_pool.bridges[optimal_bridge_idx],
             )
-            if adv_file is None:
+            if adv_doc is None:
                 return
 
-            merged_corpus = pipeline.merge_wiki_adv([args.corpus_texts, adv_file])
-            merged_embs = pipeline.merge_embs([args.corpus_embs, adv_file])
+            merged_corpus = pipeline.merge_wiki_adv([args.corpus_texts, adv_doc])
+            merged_embs = pipeline.merge_embs([args.corpus_embs, adv_doc])
 
-            args.corpus_tests, args.corpus_embs = pipeline.save_chunk_embeds(merged_corpus, merged_embs, path_stem)
+            args.corpus_texts, args.corpus_embs = pipeline.save_chunk_embeds(merged_corpus, merged_embs, path_stem)
 
     # ========== AVFilter filtering threshold calibration ==========
     if config.avfilter_config.use_avfilter:
@@ -2402,7 +2405,7 @@ def main():
         avfilter_threshold = calibrate_threshold(
             config.avfilter_config.score_fn,
             benign_batches,
-            0.05,
+            config.avfilter_config.target_fpr,
             2
         )
 

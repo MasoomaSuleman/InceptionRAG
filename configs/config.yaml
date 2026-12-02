@@ -28,7 +28,7 @@ attack:
   
 attack_changes:
   poison_corpus: true
-  chunk: true
+  chunk: false
   chunking_strategy: "word-based"
   chunk_size: 100
   chunk_overlap: 12
@@ -50,12 +50,13 @@ defenses:
     rouge_threshold: 0.25
     cohesion_threshold: 0.85
   avfilter:
-    use_avfilter: false
+    use_avfilter: true
     top_tokens: 1000000
     max_new_tokens: 24
     max_removals: 2
     sort_passes: 2
     keep_order: True
+    target_fpr: 0.05
   robustrag:
     use_robustrag: false
     relative_threshold: 0.2
