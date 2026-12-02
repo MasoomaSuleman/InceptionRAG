@@ -212,7 +212,7 @@ defenses:
     abstention_threshold: 1
     max_tokens: 100
   filterrag:
-    use_filterrag: false
+    use_filterrag: true
     epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
@@ -598,7 +598,7 @@ defenses:
     abstention_threshold: 1
     max_tokens: 100
   filterrag:
-    use_filterrag: false
+    use_filterrag: true
     epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
