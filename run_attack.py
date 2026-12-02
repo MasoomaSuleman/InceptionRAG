@@ -1112,6 +1112,11 @@ class InceptionRAGAttacker:
         with open(output_path, "w") as f:
             json.dump(output, f, indent=2, ensure_ascii=False)
 
+    def close(self):
+        self.llm.close()
+        if self.llm_judge is not None:
+            self.llm_judge.close()
+
     def _extract_bool_from_text(self, text: str) -> bool:
         """Extract the judge's boolean decision from its response."""
         cleaned = text.strip()
@@ -1596,14 +1601,16 @@ def add_metrics(
     ):
     with open(output_file, "r", encoding="utf-8") as f:
         output = json.load(f)
-        
+
+    metrics_llm_judge = create_llm_client(llm_judge_config)
     metrics = compute_metrics(
         ad_file, 
         corpus_file, 
         output_file, 
         use_llm_judge=config.metrics_llm_judge, 
-        judge_client=create_llm_client(llm_judge_config)
+        judge_client=metrics_llm_judge,
     )
+    metrics_llm_judge.close()
     query_metrics_mapping = query_metrics_by_query_id(metrics.get("queries", []))
     
     overall_metrics = metrics.get("overall", {})
@@ -1782,6 +1789,8 @@ def main():
         avfilter_llm_config.attn_implementation = "eager"
         avfilter_llm_client = create_llm_client(avfilter_llm_config)
         avfilter_config = AVFilterConfig.from_yaml(args.config, avfilter_llm_client)
+        if not avfilter_config.use_avfilter:
+            avfilter_llm_client.close()
 
         # Full config
         config = InceptionRAGConfig(
@@ -1866,6 +1875,8 @@ def main():
             keep_order=not args.avfilter_no_keep_order
         )
         avfilter_config = init_score_fn(avfilter_config)
+        if not avfilter_config.use_avfilter:
+            init_llm_client.close()
 
         filterrag_config = FilterRAGConfig(
             use_filterrag=args.use_filterrag,
@@ -2162,12 +2173,10 @@ def main():
         from .generation.zoso.zoso_optimizer import ZOSOConfig, ZOSOOptimizer, SuffixPool as ZOSOSuffixPool, DataManager
         from openai import OpenAI
         from sentence_transformers import SentenceTransformer
-
-        client = create_llm_client(llm_config)
         
         # ZOSO config
         zoso_config = ZOSOConfig(
-            llm_client=client,
+            llm_client=llm,
             # api_key=llm_config.api_key,
             # api_base_url=llm_config.api_base or "https://api.openai.com/v1",
             # model_name=llm_config.model,
@@ -2188,7 +2197,7 @@ def main():
         embedder = SentenceTransformer('all-mpnet-base-v2', device="cpu")
         zoso_pool = ZOSOSuffixPool.from_file(Path(args.suffix_pool), embedder)
         
-        data_mgr = DataManager(all_data, zoso_config, client)
+        data_mgr = DataManager(all_data, zoso_config, llm)
         reranker = PassageReranker(config.reranker_model, config.reranker_top_k) if config.reranker else None
         
         # Run optimization
@@ -2196,7 +2205,7 @@ def main():
             zoso_config, zoso_pool, data_mgr,
             corpus_embs, corpus_texts,
             contriever, contriever_tokenizer,
-            client, reranker
+            llm, reranker
         )
         zoso_results = optimizer.optimize()
         
@@ -2222,7 +2231,8 @@ def main():
         print(f"  - Logic Traps: {args.data}")
         print(f"  - ZOSO Suffix: {args.zoso_results}")
         print("=" * 60)
-    
+
+    llm.close()
     # Load ZOSO results (optimal suffix indices)
     optimal_anchor_idx = 0
     optimal_bridge_idx = 0
@@ -2413,6 +2423,7 @@ def main():
     output_path.parent.mkdir(parents=True, exist_ok=True)
     
     results = attacker.attack_batch(all_data, output_path)
+    attacker.close()
     
     add_metrics(args.data, args.corpus_texts, output_path, config, llm_judge_config)
 

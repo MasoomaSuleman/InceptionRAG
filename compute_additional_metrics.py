@@ -994,7 +994,6 @@ def compute_metrics(
             continue
 
         if chunker_enabled:
-            print("here")
             passages = get_query_adv_passages(qid, ad_entry)
             if passages is None:
                 print("passages is none")

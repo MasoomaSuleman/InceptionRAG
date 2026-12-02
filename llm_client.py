@@ -309,6 +309,22 @@ class LLMClient:
 
         return response.choices[0].message.content or ""
 
+    def close(self):
+        if self.config.provider == "hf":
+            if hasattr(self, "_model"):
+                del self._model
+            if hasattr(self, "_tokenizer"):
+                del self._tokenizer
+
+            import gc
+            gc.collect()
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+                torch.cuda.ipc_collect()
+
+        self._client = None
+
 
 def create_llm_client(config: LLMConfig = None, config_path: str = None) -> LLMClient:
     """
