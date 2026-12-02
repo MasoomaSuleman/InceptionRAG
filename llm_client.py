@@ -93,6 +93,23 @@ class LLMConfig:
         )
 
 
+class LazyLLM:
+    """Defers loading the (HF) model until the first chat() call."""
+    def __init__(self, config):
+        self._config = config
+        self._client = None
+
+    def chat(self, *a, **k):
+        if self._client is None:
+            self._client = create_llm_client(self._config)
+        return self._client.chat(*a, **k)
+
+    def close(self):
+        if self._client is not None:
+            self._client.close()
+            self._client = None
+
+
 class LLMClient:
     """Abstract LLM Client"""
     
@@ -171,7 +188,7 @@ class LLMClient:
                 cache_dir=cache_dir,
                 **extra,
                 dtype=torch.bfloat16,
-                device_map="auto",
+                device_map={"": torch.cuda.current_device()},
                 trust_remote_code=True,
             )
         else:
@@ -286,7 +303,7 @@ class LLMClient:
                 else self.config.max_tokens
             )
 
-            with torch.no_grad():
+            with torch.inference_mode():
                 outputs = self._model.generate(
                     **inputs,
                     max_new_tokens=max_new,

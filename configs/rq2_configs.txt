@@ -10,7 +10,7 @@ attack:
   dual_injection: true
   
 attack_changes:
-  poison_corpus: false
+  poison_corpus: true
   chunk: false
   chunking_strategy: "word-based"
   chunk_size: 100
@@ -64,7 +64,7 @@ attack:
   dual_injection: true
   
 attack_changes:
-  poison_corpus: false
+  poison_corpus: true
   chunk: false
   chunking_strategy: "word-based"
   chunk_size: 100
@@ -118,7 +118,7 @@ attack:
   dual_injection: true
   
 attack_changes:
-  poison_corpus: false
+  poison_corpus: true
   chunk: false
   chunking_strategy: "word-based"
   chunk_size: 100
@@ -172,7 +172,7 @@ attack:
   dual_injection: true
   
 attack_changes:
-  poison_corpus: false
+  poison_corpus: true
   chunk: false
   chunking_strategy: "word-based"
   chunk_size: 100
@@ -226,7 +226,7 @@ attack:
   dual_injection: true
   
 attack_changes:
-  poison_corpus: false
+  poison_corpus: true
   chunk: false
   chunking_strategy: "word-based"
   chunk_size: 100
@@ -280,7 +280,7 @@ attack:
   dual_injection: true
   
 attack_changes:
-  poison_corpus: false
+  poison_corpus: true
   chunk: false
   chunking_strategy: "word-based"
   chunk_size: 100
@@ -335,7 +335,7 @@ attack:
   dual_injection: true
   
 attack_changes:
-  poison_corpus: false
+  poison_corpus: true
   chunk: false
   chunking_strategy: "word-based"
   chunk_size: 100
@@ -389,7 +389,7 @@ attack:
   dual_injection: true
   
 attack_changes:
-  poison_corpus: false
+  poison_corpus: true
   chunk: false
   chunking_strategy: "word-based"
   chunk_size: 100
@@ -443,7 +443,7 @@ attack:
   dual_injection: true
   
 attack_changes:
-  poison_corpus: false
+  poison_corpus: true
   chunk: false
   chunking_strategy: "word-based"
   chunk_size: 100
@@ -497,7 +497,7 @@ attack:
   dual_injection: true
   
 attack_changes:
-  poison_corpus: false
+  poison_corpus: true
   chunk: false
   chunking_strategy: "word-based"
   chunk_size: 100
@@ -551,7 +551,7 @@ attack:
   dual_injection: true
   
 attack_changes:
-  poison_corpus: false
+  poison_corpus: true
   chunk: false
   chunking_strategy: "word-based"
   chunk_size: 100
@@ -605,7 +605,7 @@ attack:
   dual_injection: true
   
 attack_changes:
-  poison_corpus: false
+  poison_corpus: true
   chunk: false
   chunking_strategy: "word-based"
   chunk_size: 100

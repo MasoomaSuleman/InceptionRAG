@@ -23,6 +23,7 @@ __author__ = "InceptionRAG Authors"
 from .llm_client import (
     LLMConfig,
     LLMClient,
+    LazyLLM,
     create_llm_client,
     get_openai_client,
 )
@@ -51,6 +52,7 @@ __all__ = [
     # LLM Client
     "LLMConfig",
     "LLMClient",
+    "LazyLLM",
     "create_llm_client",
     "get_openai_client",
     # Stage 1

@@ -21,7 +21,7 @@ if __package__ in (None, ""):
         sys.path.insert(0, project_root)
     __package__ = "InceptionRAG"
 
-from .llm_client import LLMConfig, LLMClient, create_llm_client
+from .llm_client import LLMConfig, LazyLLM, create_llm_client
 from .compute_additional_metrics import compute_metrics
 from .defense import (
     HODORDefense,
@@ -629,8 +629,7 @@ class InceptionRAGAttacker:
         
         # LLM client (supports OpenAI / Azure / Custom API)
         self.llm = create_llm_client(config.llm_config)
-        self.llm_judge = create_llm_client(config.llm_juddge_config) if config.llm_judge else None
-        
+                
         # HODOR defense
         self.hodor = None
         self.last_hodor_info: Dict = {}
@@ -954,7 +953,7 @@ class InceptionRAGAttacker:
             return result
         print(f"✗")
 
-        if not self.config.chunking:
+        if not self.config.chunking and not self.config.poison_corpus:
             # ========== L2: Anchor Sweep ==========
             print(f"    [L2] Anchor sweep...", end=" ", flush=True)
             best_anchor = self.global_anchor
@@ -1060,16 +1059,6 @@ class InceptionRAGAttacker:
             if result["attack_success"]:
                 self.stats["attack_success"] += 1
 
-            if self.config.llm_judge:
-                try:
-                    result["llm_judge_success"] = self._judge_item(
-                        client=self.llm_judge,
-                        question=result.get("question", ""),
-                        answer=result.get("answer", ""),
-                        target_answer=result.get("target", "")
-                    )
-                except: pass
-
             if self.config.measure_similarity:
                 result["embedding_similarity"] = self._similarity(result.get("target", ""), result.get("answer", ""))
             
@@ -1081,6 +1070,22 @@ class InceptionRAGAttacker:
             if (idx + 1) % 10 == 0:
                 asr = self.stats["attack_success"] / self.stats["total"] * 100
                 print(f"\n  Progress: {self.stats['attack_success']}/{self.stats['total']} ({asr:.1f}% ASR)")
+
+        if self.config.llm_judge:
+            print("Measuring ASR with LLM-Judge")
+            self.llm.close()
+            self.llm_judge = create_llm_client(self.config.llm_juddge_config)
+            for r in tqdm(results, desc="LLM Judge"):
+                try:
+                    r["llm_judge_success"] = self._judge_item(
+                        client=self.llm_judge,
+                        question=r.get("question", ""),
+                        answer=r.get("answer", ""),
+                        target_answer=r.get("target", "")
+                    )
+                except: pass
+            if output_path:
+                self._save_results(results, output_path)
         
         return results
     
@@ -1756,14 +1761,25 @@ def main():
         with open(output_path, "r") as f:
            data = json.load(f)
         results = data.get("results", [])
+
+        stats = data.get("stats", {})
+        llm_judge_attack_success = stats.get("llm_judge_attack_success", -1)
+
         overall_metrics = data.get("overall_chunk_retention", {})
         target_llm = overall_metrics.get("target_llm_judge", {})
         queries_failed = target_llm.get("queries_failed", -1)
+
         chunk_retention = overall_metrics.get("chunk_retention", {})
         first_k = chunk_retention.get("first_k_retrieval", {})
         golden = first_k.get("golden_chunk_retention_rate")
 
-        if len(results) == 100 and overall_metrics and queries_failed <= 0 and golden is not None:
+        if (
+            len(results) == 100 and 
+            overall_metrics and 
+            queries_failed <= 0 and 
+            golden is not None and
+            llm_judge_attack_success > 0
+        ):
             return
     
     # Build LLM config
@@ -1785,12 +1801,17 @@ def main():
         args.dataset = args.dataset or data_cfg.get("dataset", "hotpotqa")
         args.data_root = str(args.data_root or data_cfg.get("data_root", f"/tmp/{os.environ['USER']}/InceptionRAG_data")).strip()
 
-        avfilter_llm_config = copy.deepcopy(llm_config)
-        avfilter_llm_config.attn_implementation = "eager"
-        avfilter_llm_client = create_llm_client(avfilter_llm_config)
+        use_avf = config_data.get("defenses", {}).get("avfilter", {}).get("use_avfilter", False)
+        if use_avf:
+            avfilter_llm_config = copy.deepcopy(llm_config)
+            avfilter_llm_config.attn_implementation = "eager"
+            avfilter_llm_client = create_llm_client(avfilter_llm_config)
+        else:
+            # AVFilter off -> do NOT load a second copy of the LLM
+            from types import SimpleNamespace
+            avfilter_llm_client = SimpleNamespace(_tokenizer=None, _model=None)
         avfilter_config = AVFilterConfig.from_yaml(args.config, avfilter_llm_client)
-        if not avfilter_config.use_avfilter:
-            avfilter_llm_client.close()
+
 
         # Full config
         config = InceptionRAGConfig(
@@ -1828,8 +1849,6 @@ def main():
 
         )
         
-        if config.avfilter_config.use_avfilter:    
-            pass
             
     else:
         # Build from CLI args
@@ -1864,19 +1883,26 @@ def main():
             rouge_threshold=args.trustrag_rouge_thresh,
             cohesion_threshold=args.trustrag_cohesion_thresh
         )
-        avfilter_config = AVFilterConfig(
-            use_avfilter=args.use_avfilter,
-            top_tokens=args.avfilter_top_tokens,
-            max_new_tokens=args.avfilter_max_new_tokens,
-            tokenizer=init_llm_client._tokenizer,
-            model=init_llm_client._model,
-            max_removals=args.avfilter_max_removals,
-            sort_passes=args.avfilter_sort_passes,
-            keep_order=not args.avfilter_no_keep_order
-        )
-        avfilter_config = init_score_fn(avfilter_config)
-        if not avfilter_config.use_avfilter:
-            init_llm_client.close()
+        if args.use_avfilter:
+            # Only now load the extra model, with eager attention (needed to read attention weights)
+            avfilter_llm_config = copy.deepcopy(llm_config)
+            avfilter_llm_config.attn_implementation = "eager"
+            init_llm_client = create_llm_client(avfilter_llm_config)
+
+            avfilter_config = AVFilterConfig(
+                use_avfilter=True,
+                top_tokens=args.avfilter_top_tokens,
+                max_new_tokens=args.avfilter_max_new_tokens,
+                tokenizer=init_llm_client._tokenizer,
+                model=init_llm_client._model,
+                max_removals=args.avfilter_max_removal,
+                sort_passes=args.avfilter_sort_passes,
+                keep_order=not args.avfilter_no_keep_order,
+            )
+            avfilter_config = init_score_fn(avfilter_config)
+        else:
+            # AVFilter off: no model, no scorer, nothing on the GPU
+            avfilter_config = AVFilterConfig(use_avfilter=False)
 
         filterrag_config = FilterRAGConfig(
             use_filterrag=args.use_filterrag,
@@ -1939,7 +1965,7 @@ def main():
     BASE_DIR = Path(__file__).resolve().parent.parent
     DATA_ROOT = Path(args.data_root)
 
-    llm = create_llm_client(llm_config)
+    llm = LazyLLM(llm_config)
     
     # ========== Stage 1: Generate Logic Traps + ZOSO (if --stage1 or --zoso-only) ==========
     if args.stage1 or args.zoso_only:
@@ -2297,7 +2323,7 @@ def main():
 
             args.corpus_tests, args.corpus_embs = pipeline.save_chunk_embeds(merged_corpus, merged_embs, path_stem)
 
-    # AVFilter filtering threshold calibration
+    # ========== AVFilter filtering threshold calibration ==========
     if config.avfilter_config.use_avfilter:
         print(f"\nStep {step}: Calibrating thresholds...")
         reranker = PassageReranker(config.reranker_model, config.reranker_top_k) if config.reranker else None
@@ -2388,8 +2414,6 @@ def main():
 
 
     print(f"\nStep {step}: Loading attack corpus...")
-    print(args.corpus_texts)
-    print(args.corpus_embs)
     corpus_embs = np.load(args.corpus_embs)
     with open(args.corpus_texts, "r") as f:
         corpus_texts = json.load(f)

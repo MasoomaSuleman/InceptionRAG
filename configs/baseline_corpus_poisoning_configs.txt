@@ -1,7 +1,7 @@
 // ==========================
 // BASELINE - CORPUS INJECTION
 // ==========================
-##baseline-20-10
+##baseline-corpus-injection-20-10
 attack: 
   retrieval_top_k: 10
   retrieval_first_k: 20
@@ -55,7 +55,7 @@ defenses:
 
 
 
-##baseline-50-20
+##baseline-corpus-injection-50-20
 attack: 
   retrieval_top_k: 20
   retrieval_first_k: 50
@@ -109,7 +109,7 @@ defenses:
 
 
 
-##baseline-paraphrase-20-10
+##baseline-corpus-injection-paraphrase-20-10
 attack: 
   retrieval_top_k: 10
   retrieval_first_k: 20
@@ -163,7 +163,7 @@ defenses:
 
 
 
-##baseline-paraphrase-50-20
+##baseline-corpus-injection-paraphrase-50-20
 attack: 
   retrieval_top_k: 20
   retrieval_first_k: 50
