@@ -2303,7 +2303,9 @@ def main():
 
     # ========== CORPUS POISONING ==========
     if config.poison_corpus and not config.chunking:
-        path_stem = DATA_ROOT / f"corpus/{ds}_poisoned_corpus"
+        path_stem = str(DATA_ROOT / f"corpus/{ds}_poisoned_corpus")
+        path_stem += "_semantic" if config.semantic_paraphrase_injection else ""
+        path_stem += "_addtional_adv" if config.add_additional_adv_passages else ""
         json_path = Path(path_stem).with_suffix(".jsonl")
         npy_path = Path(path_stem).with_suffix(".npy")
         if json_path.exists() and npy_path.exists():
