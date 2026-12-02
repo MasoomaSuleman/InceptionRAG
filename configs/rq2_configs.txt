@@ -1166,7 +1166,7 @@ defenses:
 
 
 
-\\ PARAPHRASE TRUE
+// PARAPHRASE TRUE
 ##rq2-chunk-rerank-paraphrase-trustrag-stage1
 attack: 
   retrieval_top_k: 10

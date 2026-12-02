@@ -854,6 +854,10 @@ class InceptionRAGAttacker:
                 "metadata": avfilter_metadata,
             }
 
+            if self.config.reranker and not self.config.trustrag_config.use_trustrag: 
+                context_dicts["reranker_top_k"] = context_dicts.pop("final_context")
+            
+
             context = [doc.get("text", "") for doc in defended_context]
             context_dicts["final_context"] = defended_context
             context_dicts["avfilter"] = defended_context
@@ -872,6 +876,13 @@ class InceptionRAGAttacker:
                 "rejected_context": rejected_context,
                 "metadata": filterrag_metadata,
             }
+
+            if (self.config.reranker and 
+                not self.config.trustrag_config.use_trustrag and 
+                not self.config.avfilter_config.use_avfilter
+            ): 
+                context_dicts["reranker_top_k"] = context_dicts.pop("final_context")
+                        
 
             context = [doc.get("text", "") for doc in defended_context]
             context_dicts["final_context"] = defended_context
