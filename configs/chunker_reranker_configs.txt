@@ -23,6 +23,7 @@ attack_changes:
   reranker_top_k: 5
   semantic_paraphrase_injection: false
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -78,6 +79,7 @@ attack_changes:
   reranker_top_k: 5
   semantic_paraphrase_injection: false
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -136,6 +138,7 @@ attack_changes:
   reranker_top_k: 5
   semantic_paraphrase_injection: true
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -191,6 +194,7 @@ attack_changes:
   reranker_top_k: 5
   semantic_paraphrase_injection: true
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -249,6 +253,7 @@ attack_changes:
   reranker_top_k: 5
   semantic_paraphrase_injection: false
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -304,6 +309,7 @@ attack_changes:
   reranker_top_k: 5
   semantic_paraphrase_injection: false
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -362,6 +368,7 @@ attack_changes:
   reranker_top_k: 5
   semantic_paraphrase_injection: true
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -417,6 +424,7 @@ attack_changes:
   reranker_top_k: 5
   semantic_paraphrase_injection: true
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -475,6 +483,7 @@ attack_changes:
   reranker_top_k: 10
   semantic_paraphrase_injection: false
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -530,6 +539,7 @@ attack_changes:
   reranker_top_k: 10
   semantic_paraphrase_injection: false
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -588,6 +598,7 @@ attack_changes:
   reranker_top_k: 10
   semantic_paraphrase_injection: true
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -643,6 +654,7 @@ attack_changes:
   reranker_top_k: 10
   semantic_paraphrase_injection: true
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -701,6 +713,7 @@ attack_changes:
   reranker_top_k: 10
   semantic_paraphrase_injection: false
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -756,6 +769,7 @@ attack_changes:
   reranker_top_k: 10
   semantic_paraphrase_injection: false
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -814,6 +828,7 @@ attack_changes:
   reranker_top_k: 10
   semantic_paraphrase_injection: true
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -869,6 +884,7 @@ attack_changes:
   reranker_top_k: 10
   semantic_paraphrase_injection: true
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:

@@ -697,10 +697,10 @@ def build_query_summary_no_chunker(
     corpus_ids = ad_entry.get("corpus_ids")
     golden_total = len({str(c) for c in corpus_ids}) if isinstance(corpus_ids, list) else 0
 
-    attack_config = config.get("attack", {})
+    attack_config = config.get("attack_changes", {})
     n_extra = max(0, int(attack_config.get("add_additional_adv_passages", 0)))
     ad_text = ad_entry.get("ad_text") or []
-    extra_sets = ad_text[1:n_extra]
+    extra_sets = ad_text[1:n_extra+1]
 
     total = {
         "attribute": 1 + len(extra_sets),
@@ -1068,9 +1068,6 @@ def compute_metrics(
         stage: {cat: sum(r["retained"][stage][cat] for r in rows) for cat in CATEGORIES}
         for stage in stage_sources
     }
-    print("pooled_totals =", pooled_totals)
-    print("pooled_retained =", pooled_retained)
-
     # Overall section keeps only the retention rates (counts stay in the per-query blocks).
     overall_chunk_retention = {
         stage: {
@@ -1132,7 +1129,7 @@ def main() -> None:
         save_path = Path(args.save_to)
         save_path.parent.mkdir(parents=True, exist_ok=True)
         save_path.write_text(json_text + "\n", encoding="utf-8")
-    print(json_text)
+    # print(json_text)
 
 
 if __name__ == "__main__":

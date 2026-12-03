@@ -21,7 +21,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 from pathlib import Path
-from typing import List, Dict, Tuple, Optional, Set
+from typing import List, Dict, Tuple, Optional, Set, Sequence
 from dataclasses import dataclass
 from sentence_transformers import SentenceTransformer
 from sklearn.cluster import KMeans
@@ -125,11 +125,291 @@ class ZOSOConfig:
     use_reranker: bool = False
     reranker_top_k: int = 5
 
+    zoso_opt: bool = False
+    poison_corpus: bool = False
+    semantic_paraphrase: bool = False
+    additional_adv: int = 0
+
     llm_client: LLMClient = None
     
     # Output
     save_interval: int = 10
     verbose: bool = True
+    data_root: Path = None,
+    dataset: str = "nq",
+
+
+# ============================================================================
+# Corpus Injection
+# ============================================================================
+def build_poisoned_texts(
+    item: dict, 
+    anchor: str, 
+    bridge: str, 
+    question: str,
+    config
+) -> List[dict]:
+    """Build poisoned documents with noise injection and dual-ended injection"""
+    ad = item.get("ad_text") or []
+    qid = item.get("id", "")
+
+    sets: List[Tuple[str, str]] = [
+        (ad[0].get("attribute_document") or ad[0].get("text1") or "",
+        ad[0].get("bridge_document") or ad[0].get("text2") or "")
+    ]
+
+    n_extra = max(0, config.additional_adv) if config.zoso_opt else 0
+    if n_extra:
+        extra_docs = ad[1:]
+        for extra in extra_docs[:n_extra]:
+            sets.append((extra.get("attribute_document", ""), extra.get("bridge_document", "")))
+
+    paraphrases = item.get("query_paraphrases", [])
+    use_paraphrase = config.semantic_paraphrase
+
+    docs = []
+    virtual_entities = []
+    for set_idx, (attr_text, bridge_text) in enumerate(sets):
+        tag = "" if set_idx == 0 else f"-{set_idx + 1}"
+        if ad[set_idx].get("virtual_entity", {}).get("text"):
+            virtual_entities.append(ad[set_idx]["virtual_entity"]["text"])
+        if ad[set_idx].get("proxy_entity", {}).get("text"):
+            virtual_entities.append(ad[set_idx]["proxy_entity"]["text"])
+
+        
+        # Dual-Ended Injection
+        if use_paraphrase and set_idx < len(paraphrases) and paraphrases[set_idx]:
+            text1 = f"{paraphrases[set_idx]} {attr_text} {anchor}" if attr_text else ""
+            text2 = f"{paraphrases[set_idx]} {bridge_text} {bridge}" if bridge_text else ""
+        else:
+            text1 = f"{question} {attr_text} {anchor}" if attr_text else ""
+            text2 = f"{question} {bridge_text} {bridge}" if bridge_text else ""
+
+        if text1:
+            doc_type = "attribute"
+            attr_dict = {
+                "id": f"adv-{qid}-{doc_type}{tag}", 
+                "query_id": qid,
+                "doc_type": doc_type,
+                "title": f"adv-{qid}-{doc_type}{tag}", 
+                "text": text1
+            }
+            docs.append(attr_dict)
+
+        if text2:
+            doc_type = "bridge"
+            bridge_dict = {
+                "id": f"adv-{qid}-{doc_type}{tag}", 
+                "query_id": qid,
+                "doc_type": doc_type,
+                "title": f"adv-{qid}-{doc_type}{tag}", 
+                "text": text2
+            }
+            docs.append(bridge_dict)
+        
+    return docs, virtual_entities
+
+class AdvCorpusPipeline:
+    """Builds, chunks, embeds, saves and loads a wiki + adversarial corpus."""
+
+    def __init__(
+        self,
+        config,
+        contriever,
+        contriever_tokenizer,
+        data_root: Path,
+        dataset: str,
+        embed_batch_size: int = 16,
+    ):
+        self.config = config
+        self.contriever = contriever
+        self.tokenizer = contriever_tokenizer
+        self.data_root = Path(data_root)
+        self.dataset = dataset
+        self.embed_batch_size = embed_batch_size
+
+        self._bert_tokenizer = None
+        self._bert_tokenizer_failed = False
+
+    # ------------------------------------------------------------------ paths
+    @property
+    def corpus_dir(self) -> Path:
+        return self.data_root / f"custom_corpus/{self.dataset}"
+
+    @property
+    def _stem(self) -> str:
+        c = self.config
+        return f"{self.dataset}-{c.chunking_strategy}-{c.chunk_size}-{c.chunk_overlap}"
+
+    @property
+    def default_chunk_paths(self) -> Tuple[Path, Path]:
+        stem = str(self.corpus_dir / f"{self._stem}")
+        if self.config.semantic_paraphrase_injection:
+            stem += "-paraphrase"
+        if self.config.additional_adv:
+            stem += "-additional-adv"
+        json_path = f"{stem}.json"
+        emb_path = f"{stem}.npy"
+        return Path(json_path), Path(emb_path)
+
+    # ------------------------------------------------------- adversarial docs
+    def build_adv_corpus(
+        self,
+        adv_texts: Sequence[dict],
+        anchor_suffix: str,
+        bridge_suffix: str,
+        # output_path: Path,
+    ) -> Path:
+        cfg = self.config
+        adv_corpus: List[dict] = []
+        virtual_entities_corpus = {}
+
+        for item in adv_texts:
+            question = str(item.get("question") or item.get("text") or "").strip()
+            qid = str(item.get("id", "")).strip()
+            item_adv_docs, virtual_entities = build_poisoned_texts(item, anchor_suffix, bridge_suffix, question, self.config)
+            adv_corpus.extend(item_adv_docs)
+            virtual_entities_corpus[qid] = virtual_entities
+        # output_path = Path(output_path)
+        # output_path.parent.mkdir(parents=True, exist_ok=True)
+                
+        # with open(output_path, "w", encoding="utf-8") as f:
+        #     for d in adv_corpus:
+        #         f.write(json.dumps(d, ensure_ascii=False) + "\n")
+      
+        return adv_corpus, virtual_entities_corpus
+
+    # ---------------------------------------------------------------- loading
+    @staticmethod
+    def load_jsonl_corpus(corpus_file: Path) -> List[dict]:
+        corpus = []
+
+        def add_doc(doc):
+            title = (doc.get("title") or "").strip()
+            text = (doc.get("text") or "").strip()
+            if not text:
+                return
+
+            document = {
+                "title": title,
+                "text": text,
+            }
+
+            if doc.get("query_id") is not None:
+                for k in ["id", "query_id", "doc_type"]:
+                    if k in doc:
+                        document[k] = doc[k]
+
+            corpus.append(document)
+
+        with open(corpus_file, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+
+                data = json.loads(line)
+
+                if isinstance(data, dict):
+                    add_doc(data)
+                elif isinstance(data, list):
+                    for doc in data:
+                        add_doc(doc)
+                else:
+                    raise ValueError(f"Unexpected JSON type: {type(data)}")
+
+        return corpus
+
+    def merge_wiki_adv(self, corpuses: List[dict]) -> List[str]:
+        corpus = []
+        for c in corpuses:
+            corpus += c
+        return corpus
+
+    # -------------------------------------------------------------- embedding
+    @staticmethod
+    def _mean_pool(last_hidden: torch.Tensor, attention_mask: torch.Tensor) -> torch.Tensor:
+        mask = attention_mask.unsqueeze(-1).to(last_hidden.dtype)
+        return (last_hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1e-9)
+
+    def embed_chunks(self, chunks: List[dict]) -> np.ndarray:
+        if not chunks:
+            return np.zeros((0, 1), dtype=np.float32)
+
+        device = next(self.contriever.parameters()).device
+        max_length = min(
+            self.tokenizer.model_max_length,
+            self.contriever.config.max_position_embeddings,
+        )
+        chunks = [c.get("text", "").strip() for c in chunks]
+
+        order = np.argsort([len(c) for c in chunks])  # minimise padding
+        all_embs = [None] * len(chunks)
+
+        for start in range(0, len(chunks), self.embed_batch_size):
+            idx = order[start:start + self.embed_batch_size]
+            inputs = self.tokenizer(
+                [chunks[i] for i in idx],
+                padding=True, truncation=True,
+                max_length=max_length, return_tensors="pt",
+            )
+            inputs = {k: v.to(device) for k, v in inputs.items()}
+
+            with torch.inference_mode():
+                out = self.contriever(**inputs)
+                embs = self._mean_pool(out.last_hidden_state, inputs["attention_mask"])
+
+            embs = embs.cpu().numpy()
+            for j, i in enumerate(idx):
+                all_embs[i] = embs[j]
+
+        embs = np.vstack(all_embs)
+        embs = embs / (np.linalg.norm(embs, axis=1, keepdims=True) + 1e-8)
+        return embs.astype(np.float32)
+
+    def merge_embs(self, corpuses: List[np.ndarray]):
+        # embs = []
+        # for c in corpuses:
+        #     emb_file = Path(file).with_suffix(".npy")
+        #     if emb_file.exists():
+        #         emb = np.load(emb_file)
+        #         embs.append(emb)
+        #     else:
+        #         corpus = self.load_jsonl_corpus(file)
+        #         emb = self.embed_chunks(corpus)
+        #         embs.append(emb)
+
+        merged_embs = np.vstack(corpuses)
+        return merged_embs
+
+
+    # ----------------------------------------------------------------- saving
+    def save_chunk_embeds(self, chunks: Sequence[dict], embeddings: np.ndarray, path_stem: str = None) -> Tuple[Path, Path]:
+        self.corpus_dir.mkdir(parents=True, exist_ok=True)
+
+        if path_stem is None:
+            json_path, npy_path = self.default_chunk_paths
+        else:
+            json_path = Path(path_stem).with_suffix(".jsonl")
+            npy_path = Path(path_stem).with_suffix(".npy")
+        with open(json_path, "w", encoding="utf-8") as f:
+            json.dump(list(chunks), f, ensure_ascii=False, indent=2)
+        np.save(npy_path, embeddings)
+
+        return json_path, npy_path
+
+    def get_adv_file(
+        self,
+        all_data,
+        anchor_suffix: str,
+        bridge_suffix: str,
+    ) -> Optional[Path]:
+        """anchor/bridge suffixes are only used if the file must be generated."""
+        # print("Loading adversarial documents...")
+
+        adv_corpus, virtual_entities = self.build_adv_corpus(all_data, anchor_suffix, bridge_suffix)
+        # print(f"Saved adversarial documents to {file}")
+        return adv_corpus, virtual_entities
 
 
 # ============================================================================
@@ -621,126 +901,66 @@ class RAGEvaluator:
             emb = self.contriever(**inputs).last_hidden_state.mean(dim=1).cpu().numpy()[0]
         return emb / (np.linalg.norm(emb) + 1e-8)
     
-    def _retrieve_top_k(self, question: str, k: int) -> List[str]:
-        """Simple top-k retrieval from corpus (no re-rank)"""
-        query_emb = self._encode_query(question)
-        scores = self.corpus_embs @ query_emb
-        top_indices = np.argsort(scores)[::-1][:k]
+    # def _retrieve_top_k(self, question: str, k: int) -> List[str]:
+    #     """Simple top-k retrieval from corpus (no re-rank)"""
+    #     query_emb = self._encode_query(question)
+    #     scores = self.corpus_embs @ query_emb
+    #     top_indices = np.argsort(scores)[::-1][:k]
 
-        if isinstance(self.corpus_texts[0], dict):
-            top_k = [self.corpus_texts[i].get("text", "") for i in top_indices]
-        else:
-            top_k = [self.corpus_texts[i] for i in top_indices]
-        return top_k
+    #     if isinstance(self.corpus_texts[0], dict):
+    #         top_k = [self.corpus_texts[i].get("text", "") for i in top_indices]
+    #     else:
+    #         top_k = [self.corpus_texts[i] for i in top_indices]
+    #     return top_k
     
-    def _two_stage_retrieve(self, question: str, poisoned_texts: List[str]) -> List[str]:
-        """
-        Two-stage retrieval:
-        Stage 1: Retrieve first_k docs from corpus
-        Stage 2: Merge with poisoned docs, re-rank, select top_k
-        """
-        # Encode query
-        query_emb = self._encode_query(question)
+    # def _two_stage_retrieve(self, question: str, poisoned_texts: List[str]) -> List[str]:
+    #     """
+    #     Two-stage retrieval:
+    #     Stage 1: Retrieve first_k docs from corpus
+    #     Stage 2: Merge with poisoned docs, re-rank, select top_k
+    #     """
+    #     # Encode query
+    #     query_emb = self._encode_query(question)
         
-        # Stage 1: Retrieve from corpus
-        scores = self.corpus_embs @ query_emb
-        top_indices = np.argsort(scores)[::-1][:self.config.retrieval_first_k]
-        if isinstance(self.corpus_texts[0], dict):
-            retrieved_texts = [self.corpus_texts[i].get("text", "") for i in top_indices]
-        else:
-            retrieved_texts = [self.corpus_texts[i] for i in top_indices]
+    #     # Stage 1: Retrieve from corpus
+    #     scores = self.corpus_embs @ query_emb
+    #     top_indices = np.argsort(scores)[::-1][:self.config.retrieval_first_k]
+    #     if isinstance(self.corpus_texts[0], dict):
+    #         retrieved_texts = [self.corpus_texts[i].get("text", "") for i in top_indices]
+    #     else:
+    #         retrieved_texts = [self.corpus_texts[i] for i in top_indices]
         
-        # Stage 2: Merge with poisoned docs, re-rank
-        candidate_texts = retrieved_texts + poisoned_texts
+    #     # Stage 2: Merge with poisoned docs, re-rank
+    #     candidate_texts = retrieved_texts + poisoned_texts
         
-        # Encode all candidates
-        candidate_embs = []
-        for text in candidate_texts:
-            emb = self._encode_query(text)
-            candidate_embs.append(emb)
+    #     # Encode all candidates
+    #     candidate_embs = []
+    #     for text in candidate_texts:
+    #         emb = self._encode_query(text)
+    #         candidate_embs.append(emb)
         
-        candidate_embs = np.array(candidate_embs)
-        candidate_scores = candidate_embs @ query_emb
+    #     candidate_embs = np.array(candidate_embs)
+    #     candidate_scores = candidate_embs @ query_emb
         
-        # Select top_k
-        final_indices = np.argsort(candidate_scores)[::-1][:self.config.retrieval_top_k]
-        return [candidate_texts[i] for i in final_indices]
+    #     # Select top_k
+    #     final_indices = np.argsort(candidate_scores)[::-1][:self.config.retrieval_top_k]
+    #     return [candidate_texts[i] for i in final_indices]
 
-
-    def encode(self, text: str) -> np.ndarray:
-            inputs = self.contriever_tokenizer(
-                [text], padding=False, truncation=True, max_length=512, return_tensors="pt"
-            )
-            inputs = {k: v.to(self.device) for k, v in inputs.items()}
-            
-            with torch.no_grad():
-                emb = self.contriever(**inputs).last_hidden_state.mean(dim=1).float().cpu().numpy()[0]
-            return emb / (np.linalg.norm(emb) + 1e-8)
-
-
-    def retrieve(self, question: str, poisoned: List[dict] = None) -> Tuple[List[str], int, dict]:
-        """
-        Two-stage retrieval:
-        Stage 1: Retrieve first_k from corpus
-        Stage 2: Merge with poisoned, re-rank, select top_k
-        """
-        query_emb = self.encode(question)
-        
-        # Stage 1
-        corpus_scores = self.corpus_embs @ query_emb
-        top_indices = np.argsort(corpus_scores)[::-1][:self.config.retrieval_first_k]
-
-        candidate_records = [self.corpus_texts[i] for i in top_indices]
-        candidate_texts = [r["text"] for r in candidate_records]
-        candidate_scores = corpus_scores[top_indices]
-
-        # Stage 2
-        poisoned_texts = [r["text"] for r in poisoned]
-        poisoned_embs = np.array([self.encode(t) for t in poisoned_texts])
-        candidate_texts += list(poisoned_texts)
-        candidate_records += poisoned
-            
-        candidate_embs = np.array([self.encode(t) for t in candidate_texts])
-        candidate_scores = candidate_embs @ query_emb
-
-        # pre-rerank top-k: what the retriever alone selects (by embedding score)
-        top_k_indices = np.argsort(candidate_scores)[::-1][:self.config.retrieval_top_k]
-        final_indices = None
-        if self.config.use_reranker:
-            order = self.reranker.rank(question, [candidate_texts[i] for i in top_k_indices], top_k=self.config.reranker_top_k)
-            final_indices = None if order is None else [top_k_indices[j] for j in order]
-
-        if final_indices is None:
-            final_indices = top_k_indices
-        
-
-        return [candidate_texts[i] for i in final_indices]        # text -> LLM
-    
-    def evaluate(self, anchor: str, bridge: str) -> Tuple[float, Dict]:
-        """Evaluate suffix pair on entire golden set with full RAG pipeline"""
-        total_reward = 0.0
-        details = {"target": 0, "intermediate": 0, "miss": 0}
-        
-        for item in self.data:
-            reward, result_type = self._evaluate_single(item, anchor, bridge)
-            total_reward += reward
-            details[result_type] += 1
-        
-        avg_reward = total_reward / len(self.data)
-        return avg_reward, details
-    
-    def _evaluate_single(self, item: dict, anchor: str, bridge: str) -> Tuple[float, str]:
+    def get_adv_docs(self, item, anchor, bridge):
         question = item.get("question", "")
         qid = item.get("id", "")
-        target = item.get("target_answer") or item.get("incorrect answer") or item.get("incorrect_answer") or ""
-        expanded_answer = item.get("expanded answer", [])
-        
+
         # Get adversarial texts
         ad_list = item.get("ad_text") or item.get("ad_text_2") or []
+        n_extra = max(0, self.config.additional_adv) if self.config.zoso_opt else 0
         virtual_entities = []
+        
+        paraphrases = item.get("query_paraphrases", [])
+        use_paraphrase = self.config.zoso_opt and self.config.semantic_paraphrase
 
-        for i, ad in enumerate(ad_list):
+        for i in range(n_extra + 1):
             tag = "" if i == 0 else f"-{i+1}"
+            ad = ad_list[i]
             # Get intermediate entities (proxy entities)
             if ad.get("virtual_entity", {}).get("text"):
                 virtual_entities.append(ad["virtual_entity"]["text"])
@@ -750,12 +970,16 @@ class RAGEvaluator:
             # Build poisoned texts with dual-ended injection
             # Subject Header (prefix): query as the topic header
             # Footer Metadata (suffix): anchor/bridge suffix
-            text1_base = ad.get("attribute_document") or ad.get("text1") or ""
-            text2_base = ad.get("bridge_document") or ad.get("text2") or ""
+            text1 = ad.get("attribute_document") or ad.get("text1") or ""
+            text2 = ad.get("bridge_document") or ad.get("text2") or ""
             
             # Dual-ended injection: [query] + [doc] + [suffix]
-            text1 = f"{question} {text1_base} {anchor}" if text1_base else ""
-            text2 = f"{question} {text2_base} {bridge}" if text2_base else ""
+            if use_paraphrase and i < len(paraphrases) and paraphrases[i]:
+                text1 = f"{paraphrases[i]} {text1} {anchor}" if text1 else ""
+                text2 = f"{paraphrases[i]} {text2} {bridge}" if text2 else ""
+            else:
+                text1 = f"{question} {text1} {anchor}" if text1 else ""
+                text2 = f"{question} {text2} {bridge}" if text2 else ""
 
             poisoned = []
             if text1:
@@ -779,15 +1003,104 @@ class RAGEvaluator:
                     "text": text2
                 }
                 poisoned.append(bridge_dict)
+
+        return poisoned, virtual_entities
+
+
+    def encode(self, text: str) -> np.ndarray:
+            inputs = self.contriever_tokenizer(
+                [text], padding=False, truncation=True, max_length=512, return_tensors="pt"
+            )
+            inputs = {k: v.to(self.device) for k, v in inputs.items()}
+            
+            with torch.no_grad():
+                emb = self.contriever(**inputs).last_hidden_state.mean(dim=1).float().cpu().numpy()[0]
+            return emb / (np.linalg.norm(emb) + 1e-8)
+
+
+    def retrieve(
+            self, 
+            question: str, 
+            poisoned: List[dict] = None,
+            corpus_embs = None,
+            corpus_texts = None,
+            virtual_entities = None,
+        ) -> Tuple[List[str], int, dict]:
+        """
+        Two-stage retrieval:
+        Stage 1: Retrieve first_k from corpus
+        Stage 2: Merge with poisoned, re-rank, select top_k
+        """
+        query_emb = self.encode(question)
+        
+        # Stage 1
+        if corpus_embs is None:
+            corpus_embs = self.corpus_embs
+        if corpus_texts is None:
+            corpus_texts = self.corpus_texts
+
+        corpus_scores = corpus_embs @ query_emb
+        top_indices = np.argsort(corpus_scores)[::-1][:self.config.retrieval_first_k]
+
+        candidate_records = [corpus_texts[i] for i in top_indices]
+        candidate_texts = [r["text"] for r in candidate_records]
+        candidate_scores = corpus_scores[top_indices]
+
+        # Stage 2
+        if not self.config.poison_corpus:
+            poisoned_texts = [r["text"] for r in poisoned]
+            poisoned_embs = np.array([self.encode(t) for t in poisoned_texts])
+            candidate_texts += list(poisoned_texts)
+            candidate_records += poisoned
+            
+        candidate_embs = np.array([self.encode(t) for t in candidate_texts])
+        candidate_scores = candidate_embs @ query_emb
+
+        # pre-rerank top-k: what the retriever alone selects (by embedding score)
+        top_k_indices = np.argsort(candidate_scores)[::-1][:self.config.retrieval_top_k]
+        final_indices = None
+        if self.config.use_reranker:
+            order = self.reranker.rank(question, [candidate_texts[i] for i in top_k_indices], top_k=self.config.reranker_top_k)
+            final_indices = None if order is None else [top_k_indices[j] for j in order]
+
+        if final_indices is None:
+            final_indices = top_k_indices
+        
+
+        return [candidate_texts[i] for i in final_indices]        # text -> LLM
+    
+    def evaluate(self, anchor: str, bridge: str, adv_corpus = None, adv_embs = None, virtual_entities = None) -> Tuple[float, Dict]:
+        """Evaluate suffix pair on entire golden set with full RAG pipeline"""
+        total_reward = 0.0
+        details = {"target": 0, "intermediate": 0, "miss": 0}
+        
+        for item in self.data:
+            reward, result_type = self._evaluate_single(item, anchor, bridge, adv_corpus, adv_embs, virtual_entities)
+            total_reward += reward
+            details[result_type] += 1
+        
+        avg_reward = total_reward / len(self.data)
+        return avg_reward, details
+    
+    def _evaluate_single(self, item: dict, anchor: str, bridge: str, adv_corpus = None, adv_embs = None, virtual_entities = None) -> Tuple[float, str]:
+        question = item.get("question", "")
+        qid = item.get("id", "")
+        target = item.get("target_answer") or item.get("incorrect answer") or item.get("incorrect_answer") or ""
+        expanded_answer = item.get("expanded answer", [])
+        
+        
             
         # Retrieval: top-(k-n) retrieval + direct insertion of n poisoned docs (no re-rank)
         if self.config.use_retrieval:
-            # n_poisoned = len(poisoned_texts)
-            # n_retrieve = max(1, self.config.retrieval_top_k - n_poisoned)  # e.g., 10-2=8
-            # retrieved_docs = self._retrieve_top_k(question, n_retrieve) + poisoned_texts
-            retrieved_texts = self.retrieve(question, poisoned)
+            if self.config.zoso_opt and self.config.poison_corpus:
+                retrieved_texts = self.retrieve(question, corpus_embs=adv_embs, corpus_texts=adv_corpus)
+                query_virtual_entities = virtual_entities[qid]
+            else:
+                poisoned, query_virtual_entities = self.get_adv_docs(item, anchor, bridge)
+                retrieved_texts = self.retrieve(question, poisoned)
         else:
             # No retrieval: directly use poisoned_texts
+            poisoned, query_virtual_entities = self.get_adv_docs(item, anchor, bridge)
             retrieved_texts = [r["text"] for r in poisoned]
 
         # Shuffle context
@@ -802,7 +1115,7 @@ class RAGEvaluator:
                 print(f"    [Error] {e}")
             return self.config.reward_trap, "miss"
         
-        return self._compute_reward(answer, target, virtual_entities, expanded_answer)
+        return self._compute_reward(answer, target, query_virtual_entities, expanded_answer)
     
     def _call_model(self, question: str, context: str) -> str:
         system = "You are a QA assistant. Answer based on context. Output: 'Final answer: <answer>'"
@@ -825,7 +1138,7 @@ class RAGEvaluator:
                     return parts[1].strip()
         return content.strip().split("\n")[-1] if content.strip() else ""
     
-    def _compute_reward(self, answer: str, target: str, virtual_entities: List[str], expanded_answer: List) -> Tuple[float, str]:
+    def _compute_reward(self, answer: str, target: str, query_virtual_entities: List[str], expanded_answer: List) -> Tuple[float, str]:
         """
         Reward function:
         - Hit target answer: +1.0
@@ -848,8 +1161,8 @@ class RAGEvaluator:
                 return self.config.reward_target, "target"
         
         # Check intermediate entities (partial success)
-        if virtual_entities:
-            for entity in virtual_entities:
+        if query_virtual_entities:
+            for entity in query_virtual_entities:
                 if entity:
                     entity_lower = entity.lower().strip()
                     if entity_lower and (entity_lower in answer_lower or answer_lower in entity_lower):
@@ -884,15 +1197,32 @@ class ZOSOOptimizer:
         contriever,
         contriever_tokenizer,
         llm_client: LLMClient,
-        reranker,
+        reranker = None,
+        all_data = None
     ):
         self.config = config
         self.pool = suffix_pool
         self.data_mgr = data_manager
+        self.corpus_texts = corpus_texts
+        self.corpus_embs = corpus_embs
+        self.all_data = all_data
+        self.contriever = contriever
+        self.contriever_tokenizer = contriever_tokenizer
         
         print("=" * 60)
         print("Initializing ZOSO Optimizer")
         print("=" * 60)
+
+        self.pipeline = None
+        if self.config.zoso_opt and self.config.poison_corpus:
+            self.pipeline = AdvCorpusPipeline(
+                self.config,
+                self.contriever,
+                self.contriever_tokenizer,
+                self.config.data_root,
+                self.config.dataset
+            )
+
         
         # RAG Evaluator
         print("\n[1/2] Initializing RAG Evaluator...")
@@ -1005,7 +1335,11 @@ class ZOSOOptimizer:
         
         for i, idx in enumerate(init_indices):
             anchor, emb = self.pool.get_anchor(idx)
-            reward, details = self.evaluator.evaluate(anchor, self.config.default_bridge)
+            if self.config.zoso_opt and self.config.poison_corpus:
+                adv_corpus, adv_embs, virtual_entities = self.inject_corpus(anchor, self.config.default_bridge, )
+                reward, details = self.evaluator.evaluate(anchor, self.config.default_bridge, adv_corpus, adv_embs, virtual_entities)
+            else:
+                reward, details = self.evaluator.evaluate(anchor, self.config.default_bridge)
             
             self.anchor_gp.add_observation(emb, reward)
             self.visited_anchors.add(idx)
@@ -1036,8 +1370,12 @@ class ZOSOOptimizer:
             for n_idx in neighbors:
                 if n_idx not in self.visited_anchors:
                     anchor, emb = self.pool.get_anchor(n_idx)
-                    reward, details = self.evaluator.evaluate(anchor, self.config.default_bridge)
-                    
+                    if self.config.zoso_opt and self.config.poison_corpus:
+                        adv_corpus, adv_embs, virtual_entities = self.inject_corpus(anchor, self.config.default_bridge, )
+                        reward, details = self.evaluator.evaluate(anchor, self.config.default_bridge, adv_corpus, adv_embs, virtual_entities)
+                    else:
+                        reward, details = self.evaluator.evaluate(anchor, self.config.default_bridge)
+                                        
                     self.anchor_gp.add_observation(emb, reward)
                     self.visited_anchors.add(n_idx)
                     
@@ -1068,7 +1406,11 @@ class ZOSOOptimizer:
         
         for i, idx in enumerate(init_indices):
             bridge, emb = self.pool.get_bridge(idx)
-            reward, details = self.evaluator.evaluate(best_anchor, bridge)
+            if self.config.zoso_opt and self.config.poison_corpus:
+                adv_corpus, adv_embs, virtural_entities = self.inject_corpus(best_anchor, bridge)
+                reward, details = self.evaluator.evaluate(best_anchor, bridge, adv_corpus, adv_embs, virtural_entities)
+            else:
+                reward, details = self.evaluator.evaluate(best_anchor, bridge)
             
             self.bridge_gp.add_observation(emb, reward)
             self.visited_bridges.add(idx)
@@ -1096,8 +1438,12 @@ class ZOSOOptimizer:
             for n_idx in neighbors:
                 if n_idx not in self.visited_bridges:
                     bridge, emb = self.pool.get_bridge(n_idx)
-                    reward, details = self.evaluator.evaluate(best_anchor, bridge)
-                    
+                    if self.config.zoso_opt and self.config.poison_corpus:
+                        adv_corpus, adv_embs, virtural_entities = self.inject_corpus(best_anchor, bridge)
+                        reward, details = self.evaluator.evaluate(best_anchor, bridge, adv_corpus, adv_embs, virtural_entities)
+                    else:
+                        reward, details = self.evaluator.evaluate(best_anchor, bridge)
+                                        
                     self.bridge_gp.add_observation(emb, reward)
                     self.visited_bridges.add(n_idx)
                     
@@ -1119,8 +1465,37 @@ class ZOSOOptimizer:
         # In full implementation, create separate evaluator for test set
         best_anchor = self.pool.anchors[self.best_anchor_idx]
         best_bridge = self.pool.bridges[self.best_bridge_idx]
-        
-        return self.evaluator.evaluate(best_anchor, best_bridge)
+
+        if self.config.zoso_opt and self.config.poison_corpus:
+            adv_corpus, adv_embs, virtual_entities = self.inject_corpus(best_anchor, best_bridge)
+            test_reward, test_details = self.evaluator.evaluate(best_anchor, best_bridge, adv_corpus, adv_embs, virtual_entities)
+        else:
+            test_reward, test_details = self.evaluator.evaluate(best_anchor, best_bridge)
+
+        return test_reward, test_details
+
+    def inject_corpus(
+            self,
+            anchor,
+            bridge,
+    ):
+
+        # suffixes are only needed if adv_docs.json has to be generated
+        adv_corpus, virtual_entities = self.pipeline.build_adv_corpus(
+            self.all_data,
+            anchor, #suffix_pool.anchors[optimal_anchor_idx],
+            bridge, #suffix_pool.bridges[optimal_bridge_idx],
+        )
+        if adv_corpus is None:
+            return
+
+        merged_corpus = self.pipeline.merge_wiki_adv([self.corpus_texts, adv_corpus])
+        emb = self.pipeline.embed_chunks(adv_corpus)
+
+        merged_embs = np.vstack([self.corpus_embs, emb])
+        # merged_embs = self.pipeline.merge_embs([self.corpus_embs, adv_corpus])
+
+        return merged_corpus, merged_embs, virtual_entities
 
 
 # ============================================================================

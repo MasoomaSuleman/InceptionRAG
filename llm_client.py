@@ -96,12 +96,12 @@ class LLMConfig:
 class LazyLLM:
     """Defers loading the (HF) model until the first chat() call."""
     def __init__(self, config):
-        self._config = config
+        self.config = config
         self._client = None
 
     def chat(self, *a, **k):
         if self._client is None:
-            self._client = create_llm_client(self._config)
+            self._client = create_llm_client(self.config)
         return self._client.chat(*a, **k)
 
     def close(self):

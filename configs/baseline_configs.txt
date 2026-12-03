@@ -10,7 +10,6 @@ attack:
   dual_injection: true
   
 attack_changes:
-  poison_corpus: false
   chunk: false
   chunking_strategy: "word-based"
   chunk_size: 100
@@ -20,6 +19,7 @@ attack_changes:
   reranker_top_k: 5
   semantic_paraphrase_injection: false
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -39,7 +39,6 @@ defenses:
     max_removals: 2
     sort_passes: 2
     keep_order: True
-    target_fpr: 0.05
   robustrag:
     use_robustrag: false
     relative_threshold: 0.2
@@ -65,7 +64,6 @@ attack:
   dual_injection: true
   
 attack_changes:
-  poison_corpus: false
   chunk: false
   chunking_strategy: "word-based"
   chunk_size: 100
@@ -75,6 +73,7 @@ attack_changes:
   reranker_top_k: 5
   semantic_paraphrase_injection: false
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -94,7 +93,6 @@ defenses:
     max_removals: 2
     sort_passes: 2
     keep_order: True
-    target_fpr: 0.05
   robustrag:
     use_robustrag: false
     relative_threshold: 0.2
@@ -120,7 +118,6 @@ attack:
   dual_injection: true
   
 attack_changes:
-  poison_corpus: false
   chunk: false
   chunking_strategy: "word-based"
   chunk_size: 100
@@ -130,6 +127,7 @@ attack_changes:
   reranker_top_k: 5
   semantic_paraphrase_injection: true
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -149,7 +147,6 @@ defenses:
     max_removals: 2
     sort_passes: 2
     keep_order: True
-    target_fpr: 0.05
   robustrag:
     use_robustrag: false
     relative_threshold: 0.2
@@ -175,7 +172,6 @@ attack:
   dual_injection: true
   
 attack_changes:
-  poison_corpus: false
   chunk: false
   chunking_strategy: "word-based"
   chunk_size: 100
@@ -185,6 +181,7 @@ attack_changes:
   reranker_top_k: 5
   semantic_paraphrase_injection: true
   add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -204,7 +201,6 @@ defenses:
     max_removals: 2
     sort_passes: 2
     keep_order: True
-    target_fpr: 0.05
   robustrag:
     use_robustrag: false
     relative_threshold: 0.2

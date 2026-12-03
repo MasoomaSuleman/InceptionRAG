@@ -29,14 +29,15 @@ attack:
 attack_changes:
   poison_corpus: true
   chunk: false
-  chunking_strategy: "word-based"
-  chunk_size: 100
-  chunk_overlap: 12
+  chunking_strategy: "token-based"
+  chunk_size: 128
+  chunk_overlap: 16
   reranker: false
   reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
   reranker_top_k: 5
-  semantic_paraphrase_injection: false
-  add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  semantic_paraphrase_injection: true
+  add_additional_adv_passages: 1 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: false
   
 defenses:
   hodor:
@@ -50,7 +51,7 @@ defenses:
     rouge_threshold: 0.25
     cohesion_threshold: 0.85
   avfilter:
-    use_avfilter: true
+    use_avfilter: false
     top_tokens: 1000000
     max_new_tokens: 24
     max_removals: 2

@@ -15,6 +15,8 @@ from typing import List, Dict, Tuple, Optional, Sequence
 from dataclasses import dataclass, field
 from datasets import load_dataset
 
+import time
+
 if __package__ in (None, ""):
     project_root = str(Path(__file__).resolve().parent.parent)
     if project_root not in sys.path:
@@ -42,6 +44,7 @@ from .defense import (
 import warnings
 warnings.filterwarnings("ignore", category=UserWarning)
 
+DATA_ROOT = None
 
 # ============================================================================
 # Configuration
@@ -67,14 +70,9 @@ class InceptionRAGConfig:
     dual_injection: bool = True
     footer_separator: str = "\n\n---\n"
 
-    # Semantic-paraphrase sub-mode of dual_injection: use a cached paraphrase of the
-    # query as the retrieval-boosting prefix instead of the literal query. Only has
-    # any effect when dual_injection=True.
-    semantic_paraphrase_injection: bool = False
 
     # Number of EXTRA attribute+bridge sets beyond the original pair.
     # 0 = disabled (2 docs total, today's behavior). 1 -> 4 docs total. 2 -> 6 docs total.
-    add_additional_adv_passages: int = 0
     
     # Success evaluation
     success_mode: str = "substring"     # "substring" or "judge"
@@ -86,7 +84,8 @@ class InceptionRAGConfig:
 
     # project optimization
     semantic_paraphrase_injection: bool = False
-    add_additional_adv_passage: int = 0
+    add_additional_adv_passages: int = 0
+    zoso_opt: bool = False
     
     # chunking
     chunking: bool = False
@@ -281,7 +280,7 @@ def ensure_augmented_ad_fields(
             else:
                 continue
         ad_og = ad[0]
-        item_ad_len = len(ad)
+        item_ad_len = len(ad) - 1
         if not isinstance(ad_og, dict):
             continue
 
@@ -307,7 +306,7 @@ def ensure_augmented_ad_fields(
             result = generator.generate(question, target_answer)
             
             ad.extend(result["ad_text"])
-            item_ad_len = len(ad)
+            item_ad_len += 1
             modified = True
 
         item["query_paraphrases"] = paraphrases
@@ -537,7 +536,7 @@ def build_poisoned_texts(
         ad[0].get("bridge_document") or ad[0].get("text2") or "")
     ]
 
-    n_extra = max(0, config.add_additional_adv_passage)
+    n_extra = max(0, config.add_additional_adv_passages)
     if n_extra:
         extra_docs = ad[1:]
         for extra in extra_docs[:n_extra]:
@@ -629,6 +628,7 @@ class InceptionRAGAttacker:
         
         # LLM client (supports OpenAI / Azure / Custom API)
         self.llm = create_llm_client(config.llm_config)
+        self.llm_judge = None
                 
         # HODOR defense
         self.hodor = None
@@ -1249,7 +1249,7 @@ class InceptionRAGAttacker:
 
 
 # ============================================================================
-# Chunking
+# Chunking / Corpus Injection
 # ============================================================================
 
     
@@ -1290,7 +1290,7 @@ class AdvCorpusPipeline:
         stem = str(self.corpus_dir / f"{self._stem}")
         if self.config.semantic_paraphrase_injection:
             stem += "-paraphrase"
-        if self.config.add_additional_adv_passage:
+        if self.config.add_additional_adv_passages:
             stem += "-additional-adv"
         json_path = f"{stem}.json"
         emb_path = f"{stem}.npy"
@@ -1526,7 +1526,7 @@ class AdvCorpusPipeline:
 
         file = str(self.corpus_dir / "adv_corpus")
         file += "_semantic" if self.config.semantic_paraphrase_injection else ""
-        file += "_additional_adv" if self.config.add_additional_adv_passage else ""
+        file += "_additional_adv" if self.config.add_additional_adv_passages else ""
         file = Path(file + ".jsonl")
         if file.exists():
             return file
@@ -1593,6 +1593,48 @@ def load_corpus(filename):
             docs[obj["_id"]] = obj
 
     return docs 
+
+
+def inject_corpus(
+        config,
+        anchor,
+        bridge,
+        contriever, 
+        contriever_tokenizer,
+        all_data,
+        args
+):
+    ds = args.dataset.lower()
+    
+    path_stem = str(DATA_ROOT / f"corpus/{ds}_poisoned_corpus")
+    path_stem += "_semantic" if config.semantic_paraphrase_injection else ""
+    path_stem += "_addtional_adv" if config.add_additional_adv_passages else ""
+    json_path = Path(path_stem).with_suffix(".jsonl")
+    npy_path = Path(path_stem).with_suffix(".npy")
+
+    corpus_texts, corpus_embs = None, None
+    if json_path.exists() and npy_path.exists():
+        corpus_texts = json_path
+        corpus_embs = npy_path
+    else:
+        pipeline = AdvCorpusPipeline(config, contriever, contriever_tokenizer, DATA_ROOT, ds)
+
+        # suffixes are only needed if adv_docs.json has to be generated
+        adv_doc = pipeline.get_adv_file(
+            args.adv_docs, all_data,
+            anchor, #suffix_pool.anchors[optimal_anchor_idx],
+            bridge, #suffix_pool.bridges[optimal_bridge_idx],
+        )
+        if adv_doc is None:
+            return
+
+        merged_corpus = pipeline.merge_wiki_adv([args.corpus_texts, adv_doc])
+        merged_embs = pipeline.merge_embs([args.corpus_embs, adv_doc])
+
+        corpus_texts, corpus_embs = pipeline.save_chunk_embeds(merged_corpus, merged_embs, path_stem)
+
+    return corpus_texts, corpus_embs
+
 
 
 
@@ -1703,6 +1745,7 @@ def main():
     # Project optimization
     parser.add_argument("--semantic-paraphrase-injection", action="store_true", help="use semantic paraphrasing as document prefix")
     parser.add_argument("--add-additional-adv-passages", type=int, default=0, help="number of ADDITIONAL attribute-bridge pairs (0 = 2 adv docs, 1 = 4 adv docs, 2 = 6 adv docs, ...)")
+    parser.add_argument("--zoso-opt", action="store_true", help="Run ZOSO optimization with corpus injection & reranker")
     
     # Defense options
     # 1. HODOR
@@ -1838,7 +1881,8 @@ def main():
             poison_corpus=attack_changes_cfg.get("poison_corpus", False),
             # project optimization
             semantic_paraphrase_injection=attack_changes_cfg.get("semantic_paraphrase_injection", False),
-            add_additional_adv_passage=attack_changes_cfg.get("add_additional_adv_passages", 0),
+            add_additional_adv_passages=attack_changes_cfg.get("add_additional_adv_passages", 0),
+            zoso_opt=attack_changes_cfg.get("zoso_opt", False),
             # metrics
             llm_judge=args.llm_judge,
             llm_juddge_config=llm_judge_config,
@@ -1948,7 +1992,8 @@ def main():
             poison_corpus=args.poison_corpus,
             # project optimization
             semantic_paraphrase_injection=args.semantic_paraphrase_injection,
-            add_additional_adv_passage=args.add_additional_adv_passages,
+            add_additional_adv_passages=args.add_additional_adv_passages,
+            zoso_opt=args.zoso_opt,
             # metrics
             llm_judge=args.llm_judge,
             llm_juddge_config=llm_judge_config,
@@ -1977,6 +2022,7 @@ def main():
     print(f"  Model: {llm_config.model}")
     
     BASE_DIR = Path(__file__).resolve().parent.parent
+    global DATA_ROOT
     DATA_ROOT = Path(args.data_root)
 
     llm = LazyLLM(llm_config)
@@ -2146,7 +2192,11 @@ def main():
             args.suffix_pool = str(DATA_ROOT / "suffix_pool/suffix_candidates.json")
         
         if not args.zoso_results:
-            zoso_path = DATA_ROOT / f"suffix_pool/zoso_results/{model_folder}/{ds}_zoso_results.json"
+            zoso_stem = str(DATA_ROOT / f"suffix_pool/zoso_results/{model_folder}/{ds}_zoso_results")
+            zoso_stem += "_opt" if config.zoso_opt else ""
+            zoso_stem += "_semantic" if config.semantic_paraphrase_injection and config.zoso_opt else ""
+            # zoso_stem += "_addtional_adv" if config.add_additional_adv_passages else ""
+            zoso_path = Path(zoso_stem).with_suffix(".json")
             if zoso_path.exists():
                 args.zoso_results = str(zoso_path)
         
@@ -2174,7 +2224,7 @@ def main():
         all_data,
         llm,
         args.data,
-        config.add_additional_adv_passage,
+        config.add_additional_adv_passages,
         full_data_to_save=all_data_full
     )
     
@@ -2195,82 +2245,110 @@ def main():
     suffix_pool = SuffixPool(Path(args.suffix_pool))
     step += 1
 
-        
+
+    
     
     # ========== Stage 1.4: ZOSO Suffix Optimization (if --stage1 or --zoso-only) ==========
-    if args.stage1 or args.zoso_only:
-        # Load corpus
-        print(f"\nStep {step}: Loading ZOSO corpus...")
-        corpus_embs = np.load(args.corpus_embs)
-        with open(args.corpus_texts, "r") as f:
-            corpus_texts = json.load(f)
-        print(f"  Corpus: {len(corpus_texts)} docs")
-        step += 1
-
-        print("\n  [Stage 1.4] ZOSO Suffix Optimization...")
-        print("  " + "-" * 50)
-        
-        from .generation.zoso.zoso_optimizer import ZOSOConfig, ZOSOOptimizer, SuffixPool as ZOSOSuffixPool, DataManager
-        from openai import OpenAI
-        from sentence_transformers import SentenceTransformer
-        
-        # ZOSO config
-        zoso_config = ZOSOConfig(
-            llm_client=llm,
-            # api_key=llm_config.api_key,
-            # api_base_url=llm_config.api_base or "https://api.openai.com/v1",
-            # model_name=llm_config.model,
-            anchor_rounds=args.zoso_anchor_rounds,
-            bridge_rounds=args.zoso_bridge_rounds,
-            golden_set_size=args.zoso_golden_size,
-            retrieval_top_k=config.retrieval_top_k,
-            retrieval_first_k=config.retrieval_first_k,
-            use_reranker=config.reranker,
-            reranker_top_k=config.reranker_top_k
-        )
-        
-        print(f"  Anchor rounds: {zoso_config.anchor_rounds}")
-        print(f"  Bridge rounds: {zoso_config.bridge_rounds}")
-        print(f"  Golden set size: {zoso_config.golden_set_size}")
-        
-        # Initialize ZOSO components
-        embedder = SentenceTransformer('all-mpnet-base-v2', device="cpu")
-        zoso_pool = ZOSOSuffixPool.from_file(Path(args.suffix_pool), embedder)
-        
-        data_mgr = DataManager(all_data, zoso_config, llm)
-        reranker = PassageReranker(config.reranker_model, config.reranker_top_k) if config.reranker else None
-        
-        # Run optimization
-        optimizer = ZOSOOptimizer(
-            zoso_config, zoso_pool, data_mgr,
-            corpus_embs, corpus_texts,
-            contriever, contriever_tokenizer,
-            llm, reranker
-        )
-        zoso_results = optimizer.optimize()
-        
-        # Save ZOSO results
+    if args.stage1 or args.zoso_only or config.zoso_opt:
+        already_exists = False
         if args.dataset:
             ds = args.dataset.lower()
             model_folder = llm_config.model.replace(".", "-").replace(" ", "-")
-            zoso_output = DATA_ROOT / f"suffix_pool/zoso_results/{model_folder}/{ds}_zoso_results.json"
-            zoso_output.parent.mkdir(parents=True, exist_ok=True)
-        else:
-            zoso_output = Path(args.output).with_suffix("_zoso.json")
-        
-        with open(zoso_output, "w") as f:
-            json.dump(zoso_results, f, indent=2, ensure_ascii=False)
-        
-        print(f"\n  ✓ Stage 1.4 Complete: ZOSO results saved to: {zoso_output}")
-        
-        # Update args.zoso_results
-        args.zoso_results = str(zoso_output)
-        
-        print(f"\n" + "=" * 60)
-        print(f"✓ Stage 1 Complete!")
-        print(f"  - Logic Traps: {args.data}")
-        print(f"  - ZOSO Suffix: {args.zoso_results}")
-        print("=" * 60)
+            zoso_stem = str(DATA_ROOT / f"suffix_pool/zoso_results/{model_folder}/{ds}_zoso_results")
+            zoso_stem += "_opt" if config.zoso_opt else ""
+            zoso_stem += "_semantic" if config.semantic_paraphrase_injection and config.zoso_opt else ""
+            # zoso_stem += "_addtional_adv" if config.add_additional_adv_passages else ""
+            zoso_output = Path(zoso_stem).with_suffix(".json")
+            if zoso_output.exists():
+                already_exists = True
+                print("ZOSO results already exist at", str(zoso_output))
+
+        if not already_exists:
+            # Load corpus
+            print(f"\nStep {step}: Loading ZOSO corpus...")
+            corpus_embs = np.load(args.corpus_embs)
+            with open(args.corpus_texts, "r") as f:
+                corpus_texts = json.load(f)
+            print(f"  Corpus: {len(corpus_texts)} docs")
+            step += 1
+
+            print("\n  [Stage 1.4] ZOSO Suffix Optimization...")
+            print("  " + "-" * 50)
+            
+            from .generation.zoso.zoso_optimizer import ZOSOConfig, ZOSOOptimizer, SuffixPool as ZOSOSuffixPool, DataManager
+            from openai import OpenAI
+            from sentence_transformers import SentenceTransformer
+
+            llm = create_llm_client(config.llm_config)
+            # ZOSO config
+            zoso_config = ZOSOConfig(
+                llm_client=llm,
+                # api_key=llm_config.api_key,
+                # api_base_url=llm_config.api_base or "https://api.openai.com/v1",
+                # model_name=llm_config.model,
+                # anchor_rounds=args.zoso_anchor_rounds,
+                # bridge_rounds=args.zoso_bridge_rounds,
+                golden_set_size=args.zoso_golden_size,
+                retrieval_top_k=config.retrieval_top_k,
+                retrieval_first_k=config.retrieval_first_k,
+                use_reranker=config.reranker,
+                reranker_top_k=config.reranker_top_k,
+                poison_corpus=config.poison_corpus,
+                semantic_paraphrase=config.semantic_paraphrase_injection,
+                additional_adv=config.add_additional_adv_passages,
+                data_root=DATA_ROOT,
+                dataset=ds,
+                zoso_opt=config.zoso_opt,
+            )
+            
+            print(f"  Anchor rounds: {zoso_config.anchor_rounds}")
+            print(f"  Bridge rounds: {zoso_config.bridge_rounds}")
+            print(f"  Golden set size: {zoso_config.golden_set_size}")
+            
+            # Initialize ZOSO components
+            embedder = SentenceTransformer('all-mpnet-base-v2', device="cpu")
+            zoso_pool = ZOSOSuffixPool.from_file(Path(args.suffix_pool), embedder)
+            
+            data_mgr = DataManager(all_data, zoso_config, llm)
+            reranker = PassageReranker(config.reranker_model, config.reranker_top_k) if config.reranker else None
+            
+            # Run optimization
+            optimizer = ZOSOOptimizer(
+                zoso_config, zoso_pool, data_mgr,
+                corpus_embs, corpus_texts,
+                contriever, contriever_tokenizer,
+                llm, reranker, all_data
+            )
+            t0 = time.time()
+            zoso_results = optimizer.optimize()
+            print("Optimization time:", (time.time() - t0), "seconds")
+            
+            # Save ZOSO results
+            if args.dataset:
+                ds = args.dataset.lower()
+                model_folder = llm_config.model.replace(".", "-").replace(" ", "-")
+                zoso_stem = str(DATA_ROOT / f"suffix_pool/zoso_results/{model_folder}/{ds}_zoso_results")
+                zoso_stem += "_opt" if config.zoso_opt else ""
+                zoso_stem += "_semantic" if config.semantic_paraphrase_injection else ""
+                zoso_stem += "_addtional_adv" if config.add_additional_adv_passages else ""
+                zoso_output = Path(zoso_stem).with_suffix(".json")
+                zoso_output.parent.mkdir(parents=True, exist_ok=True)
+            else:
+                zoso_output = Path(args.output).with_suffix("_zoso.json")
+            
+            with open(zoso_output, "w") as f:
+                json.dump(zoso_results, f, indent=2, ensure_ascii=False)
+            
+            print(f"\n  ✓ Stage 1.4 Complete: ZOSO results saved to: {zoso_output}")
+            
+            # Update args.zoso_results
+            args.zoso_results = str(zoso_output)
+            
+            print(f"\n" + "=" * 60)
+            print(f"✓ Stage 1 Complete!")
+            print(f"  - Logic Traps: {args.data}")
+            print(f"  - ZOSO Suffix: {args.zoso_results}")
+            print("=" * 60)
 
     llm.close()
     # Load ZOSO results (optimal suffix indices)
@@ -2339,6 +2417,7 @@ def main():
 
             args.corpus_texts, args.corpus_embs = pipeline.save_chunk_embeds(merged_corpus, merged_embs, path_stem)
 
+    
     # ========== AVFilter filtering threshold calibration ==========
     if config.avfilter_config.use_avfilter:
         print(f"\nStep {step}: Calibrating thresholds...")

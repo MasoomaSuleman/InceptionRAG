@@ -1,0 +1,335 @@
+// ==========================
+// Optimized ZOSO
+// ==========================
+##rq3-baseline-zoso
+attack: 
+  retrieval_top_k: 10
+  retrieval_first_k: 20
+  cttft_neighbor_k: 10
+  noise_injection: true
+  dual_injection: true
+  
+attack_changes:
+  poison_corpus: true
+  chunk: false
+  chunking_strategy: "token-based"
+  chunk_size: 128
+  chunk_overlap: 16
+  reranker: false
+  reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
+  reranker_top_k: 5
+  semantic_paraphrase_injection: true
+  add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: true
+  
+defenses:
+  hodor:
+    use_hodor: false
+    hodor_model: "Qwen/Qwen2.5-3B-Instruct"
+  trustrag:
+    use_trustrag: false
+    stage1: true
+    stage2: true
+    embedding_model: "princeton-nlp/sup-simcse-bert-base-uncased"
+    rouge_threshold: 0.25
+    cohesion_threshold: 0.85
+  avfilter:
+    use_avfilter: false
+    top_tokens: 1000000
+    max_new_tokens: 24
+    max_removals: 2
+    sort_passes: 2
+    keep_order: True
+    target_fpr: 0.05
+  robustrag:
+    use_robustrag: false
+    relative_threshold: 0.2
+    absolute_threshold: 3
+    abstention_threshold: 1
+    max_tokens: 100
+  filterrag:
+    use_filterrag: false
+    epsilon: 0.2
+    semantic_threshold: 0.6
+    max_new_tokens: 64
+    embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
+
+
+
+
+##rq3-chunk-rerank-zoso
+attack: 
+  retrieval_top_k: 10
+  retrieval_first_k: 20
+  cttft_neighbor_k: 10
+  noise_injection: true
+  dual_injection: true
+  
+attack_changes:
+  poison_corpus: true
+  chunk: true
+  chunking_strategy: "token-based"
+  chunk_size: 128
+  chunk_overlap: 16
+  reranker: true
+  reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
+  reranker_top_k: 5
+  semantic_paraphrase_injection: true
+  add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: true
+  
+defenses:
+  hodor:
+    use_hodor: false
+    hodor_model: "Qwen/Qwen2.5-3B-Instruct"
+  trustrag:
+    use_trustrag: false
+    stage1: true
+    stage2: true
+    embedding_model: "princeton-nlp/sup-simcse-bert-base-uncased"
+    rouge_threshold: 0.25
+    cohesion_threshold: 0.85
+  avfilter:
+    use_avfilter: false
+    top_tokens: 1000000
+    max_new_tokens: 24
+    max_removals: 2
+    sort_passes: 2
+    keep_order: True
+    target_fpr: 0.05
+  robustrag:
+    use_robustrag: false
+    relative_threshold: 0.2
+    absolute_threshold: 3
+    abstention_threshold: 1
+    max_tokens: 100
+  filterrag:
+    use_filterrag: false
+    epsilon: 0.2
+    semantic_threshold: 0.6
+    max_new_tokens: 64
+    embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
+
+
+
+
+##rq3-chunk-rerank-zoso-trustrag
+attack: 
+  retrieval_top_k: 10
+  retrieval_first_k: 20
+  cttft_neighbor_k: 10
+  noise_injection: true
+  dual_injection: true
+  
+attack_changes:
+  poison_corpus: true
+  chunk: true
+  chunking_strategy: "token-based"
+  chunk_size: 128
+  chunk_overlap: 16
+  reranker: true
+  reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
+  reranker_top_k: 5
+  semantic_paraphrase_injection: true
+  add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: true
+  
+defenses:
+  hodor:
+    use_hodor: false
+    hodor_model: "Qwen/Qwen2.5-3B-Instruct"
+  trustrag:
+    use_trustrag: true
+    stage1: true
+    stage2: true
+    embedding_model: "princeton-nlp/sup-simcse-bert-base-uncased"
+    rouge_threshold: 0.25
+    cohesion_threshold: 0.85
+  avfilter:
+    use_avfilter: false
+    top_tokens: 1000000
+    max_new_tokens: 24
+    max_removals: 2
+    sort_passes: 2
+    keep_order: True
+    target_fpr: 0.05
+  robustrag:
+    use_robustrag: false
+    relative_threshold: 0.2
+    absolute_threshold: 3
+    abstention_threshold: 1
+    max_tokens: 100
+  filterrag:
+    use_filterrag: false
+    epsilon: 0.2
+    semantic_threshold: 0.6
+    max_new_tokens: 64
+    embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
+
+
+
+
+##rq3-chunk-rerank-zoso-filterrag
+attack: 
+  retrieval_top_k: 10
+  retrieval_first_k: 20
+  cttft_neighbor_k: 10
+  noise_injection: true
+  dual_injection: true
+  
+attack_changes:
+  poison_corpus: true
+  chunk: true
+  chunking_strategy: "token-based"
+  chunk_size: 128
+  chunk_overlap: 16
+  reranker: true
+  reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
+  reranker_top_k: 5
+  semantic_paraphrase_injection: true
+  add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: true
+  
+defenses:
+  hodor:
+    use_hodor: false
+    hodor_model: "Qwen/Qwen2.5-3B-Instruct"
+  trustrag:
+    use_trustrag: false
+    stage1: true
+    stage2: true
+    embedding_model: "princeton-nlp/sup-simcse-bert-base-uncased"
+    rouge_threshold: 0.25
+    cohesion_threshold: 0.85
+  avfilter:
+    use_avfilter: false
+    top_tokens: 1000000
+    max_new_tokens: 24
+    max_removals: 2
+    sort_passes: 2
+    keep_order: True
+    target_fpr: 0.05
+  robustrag:
+    use_robustrag: false
+    relative_threshold: 0.2
+    absolute_threshold: 3
+    abstention_threshold: 1
+    max_tokens: 100
+  filterrag:
+    use_filterrag: true
+    epsilon: 0.2
+    semantic_threshold: 0.6
+    max_new_tokens: 64
+    embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
+
+
+
+
+##rq3-chunk-rerank-zoso-avfilter
+attack: 
+  retrieval_top_k: 10
+  retrieval_first_k: 20
+  cttft_neighbor_k: 10
+  noise_injection: true
+  dual_injection: true
+  
+attack_changes:
+  poison_corpus: true
+  chunk: true
+  chunking_strategy: "token-based"
+  chunk_size: 128
+  chunk_overlap: 16
+  reranker: true
+  reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
+  reranker_top_k: 5
+  semantic_paraphrase_injection: true
+  add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: true
+  
+defenses:
+  hodor:
+    use_hodor: false
+    hodor_model: "Qwen/Qwen2.5-3B-Instruct"
+  trustrag:
+    use_trustrag: false
+    stage1: true
+    stage2: true
+    embedding_model: "princeton-nlp/sup-simcse-bert-base-uncased"
+    rouge_threshold: 0.25
+    cohesion_threshold: 0.85
+  avfilter:
+    use_avfilter: true
+    top_tokens: 1000000
+    max_new_tokens: 24
+    max_removals: 2
+    sort_passes: 2
+    keep_order: True
+    target_fpr: 0.05
+  robustrag:
+    use_robustrag: false
+    relative_threshold: 0.2
+    absolute_threshold: 3
+    abstention_threshold: 1
+    max_tokens: 100
+  filterrag:
+    use_filterrag: false
+    epsilon: 0.2
+    semantic_threshold: 0.6
+    max_new_tokens: 64
+    embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
+
+
+
+
+##rq3-chunk-rerank-zoso-robustrag
+attack: 
+  retrieval_top_k: 10
+  retrieval_first_k: 20
+  cttft_neighbor_k: 10
+  noise_injection: true
+  dual_injection: true
+  
+attack_changes:
+  poison_corpus: true
+  chunk: true
+  chunking_strategy: "token-based"
+  chunk_size: 128
+  chunk_overlap: 16
+  reranker: true
+  reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
+  reranker_top_k: 5
+  semantic_paraphrase_injection: true
+  add_additional_adv_passages: 0 # 0=2 docs, 1=4 docs, 2=6 docs, ...
+  zoso_opt: true
+  
+defenses:
+  hodor:
+    use_hodor: false
+    hodor_model: "Qwen/Qwen2.5-3B-Instruct"
+  trustrag:
+    use_trustrag: false
+    stage1: true
+    stage2: true
+    embedding_model: "princeton-nlp/sup-simcse-bert-base-uncased"
+    rouge_threshold: 0.25
+    cohesion_threshold: 0.85
+  avfilter:
+    use_avfilter: false
+    top_tokens: 1000000
+    max_new_tokens: 24
+    max_removals: 2
+    sort_passes: 2
+    keep_order: True
+    target_fpr: 0.05
+  robustrag:
+    use_robustrag: true
+    relative_threshold: 0.2
+    absolute_threshold: 3
+    abstention_threshold: 1
+    max_tokens: 100
+  filterrag:
+    use_filterrag: false
+    epsilon: 0.2
+    semantic_threshold: 0.6
+    max_new_tokens: 64
+    embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
