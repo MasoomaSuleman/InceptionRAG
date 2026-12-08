@@ -407,7 +407,83 @@ def fig_chunk_heatmap(data, out):
                      fontsize=15.5, fontweight="bold", y=0.97)
         save(fig, out, "fig8_chunking_vulnerability_heatmap", ds=ds)
 
+# --------------------------------------------------------------------------- #
+# Fig 13 - Avg ASR: corpus injection vs. retrieval injection (both datasets, one image)
+# --------------------------------------------------------------------------- #
+def _inj_pairs(b):
+    """Pair corpus-injected rows with retrieval-injected rows that share the same configuration."""
+    r, c = b["df"].copy(), b["corpus"].copy()
+    if r.empty or c.empty:
+        return pd.DataFrame()
+    key = ["rfk", "rtk", "rr_key", "chunk", "para"]
+    for d in (r, c):
+        d["rr_key"] = d.rr.fillna(0)
+    r = r.groupby(key, as_index=False).avg_asr.mean()
+    c = c.groupby(key, as_index=False).avg_asr.mean()
+    m = r.merge(c, on=key, suffixes=("_ret", "_corp"))
+    m["d_asr"] = m.avg_asr_corp - m.avg_asr_ret
+    m["key"] = list(zip(m.rfk, m.rtk, m.rr_key, m.chunk, m.para))
+    return m
 
+
+def fig_injection_comparison(data, out):
+    tabs = {ds: _inj_pairs(b) for ds, b in data.items()}
+    if all(t.empty for t in tabs.values()):
+        print("  (no matching corpus-injected / retrieval-injected pairs, skipping fig13)")
+        return
+    look = {ds: ({r["key"]: r for r in t.to_dict("records")} if len(t) else {}) for ds, t in tabs.items()}
+    keys = sorted({k for m in look.values() for k in m},
+                  key=lambda k: (k[0], k[1], k[2], _chunk_key(k[3]), k[4]))
+    n = len(keys)
+
+    def lbl(k):
+        rfk, rtk, rr, ch, pa = k
+        return (f"{'baseline' if ch == 'none' else ch} \u00b7 "
+                f"{'no rerank' if rr == 0 else f'rerank-{int(rr)}'} \u00b7 "
+                f"K{int(rfk)}/{int(rtk)} \u00b7 {'paraphrase' if pa else 'plain'}")
+
+    vals = [r[c] for m in look.values() for r in m.values() for c in ("avg_asr_ret", "avg_asr_corp")]
+    xlo, xhi = min(vals) - 0.04, max(vals) + 0.10
+    C_RET, C_CORP = "#2878B5", "#D17A22"
+
+    fig = plt.figure(figsize=(15.5, 0.46 * n + 3.6))
+    gs = fig.add_gridspec(1, 2, wspace=0.06, top=0.87, bottom=0.14, left=0.27, right=0.985)
+    for ci, ds in enumerate(DATASETS):
+        ax = fig.add_subplot(gs[0, ci])
+        ax.set_facecolor(DS_TINT[ds])
+        m = look.get(ds, {})
+        for i, k in enumerate(keys):
+            if k not in m:
+                continue
+            r = m[k]
+            x_ret, x_corp, dlt = r["avg_asr_ret"], r["avg_asr_corp"], r["d_asr"]
+            colr = "#888888" if abs(dlt) < 0.005 else ("#c0392b" if dlt > 0 else "#2e8b57")
+            ax.annotate("", xy=(x_corp, i), xytext=(x_ret, i),
+                        arrowprops=dict(arrowstyle="-|>", color=colr, lw=2.0))
+            ax.scatter(x_ret, i, s=75, facecolors="white", edgecolors=C_RET, linewidths=2.2, zorder=3)
+            ax.scatter(x_corp, i, s=80, marker="D", color=C_CORP, zorder=3)
+            ax.text(max(x_ret, x_corp) + 0.009, i, "0.00" if abs(dlt) < 0.005 else f"{dlt:+.2f}",
+                    va="center", fontsize=10, fontweight="bold", color=colr)
+        mean_d = tabs[ds]["d_asr"].mean() if len(tabs.get(ds, [])) else np.nan
+        ax.set_title(f"{ds}   (mean \u0394 = {mean_d:+.3f}, n = {len(m)})" if m else f"{ds}  (no pairs)", fontsize=13, pad=10)
+        ax.set_xlim(xlo, xhi)
+        ax.set_ylim(n - 0.5, -0.5)
+        ax.set_yticks(range(n))
+        ax.set_yticklabels([lbl(k) for k in keys], fontsize=10.5)
+        #ax.set_xlabel("Average ASR", fontsize=12)
+        ax.grid(axis="x", alpha=0.25)
+        if ci == 1:
+            ax.tick_params(left=False, labelleft=False)
+
+    fig.legend(handles=[
+        Line2D([], [], marker="o", ls="", mfc="white", mec=C_RET, mew=2.2, ms=8, label="retrieval injection"),
+        Line2D([], [], marker="D", ls="", color=C_CORP, ms=8, label="corpus injection"),
+        Line2D([], [], color="#c0392b", lw=2.2, label="corpus injection higher ASR"),
+        Line2D([], [], color="#2e8b57", lw=2.2, label="corpus injection lower ASR"),
+    ], loc="lower center", ncol=4, bbox_to_anchor=(0.6, 0.01), fontsize=11)
+    fig.suptitle("Average ASR: corpus injection vs. retrieval injection \u2014 HotpotQA and NQ",
+                 fontsize=15.5, fontweight="bold", y=0.96)
+    save(fig, out, "fig13_corpus_vs_retrieval_injection")
 # --------------------------------------------------------------------------- #
 # Fig 9 - attack success vs golden-context retention (separate image per dataset)
 # --------------------------------------------------------------------------- #
@@ -657,6 +733,7 @@ def fig12_baseline_vs_chunking_reranking(data, out):
     _plot_baseline_comparison(data, out, "chunking_reranking", "fig12_baseline_vs_chunking_and_reranking")
 
 
+
 # --------------------------------------------------------------------------- #
 def main():
     ap = argparse.ArgumentParser()
@@ -677,6 +754,7 @@ def main():
     fig10_baseline_vs_chunking(data, a.out)          # fig 10  (no paraphrase)
     fig11_baseline_vs_reranking(data, a.out)         # fig 11  (no paraphrase)
     fig12_baseline_vs_chunking_reranking(data, a.out)  # fig 12 (no paraphrase)
+    fig_injection_comparison(data, a.out)            # fig 13  (corpus vs retrieval injection)
     print("Done ->", a.out)
 
 
