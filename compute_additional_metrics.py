@@ -1224,15 +1224,70 @@ def summarize_asr(rows):
         )
     }
 
+def load_golden_passages(golden_path):
+    golden_by_query = defaultdict(dict)
+
+    with open(golden_path, "r", encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+
+            entry = json.loads(line)
+
+            if entry.get("doc_type") != "golden":
+                continue
+
+            qid = str(entry["query_id"])
+            golden_id = str(entry["id"])
+
+            golden_by_query[qid][golden_id] = {
+                "title": entry.get("title"),
+                "text": entry.get("text", "")
+            }
+
+    return dict(golden_by_query)
+
+def normalize_golden_text(text):
+    return " ".join(re.findall(r"\w+", text.casefold()))
 
 
-def compute_offline_metrics(results_path):
+def get_retained_golden_ids(context, golden_passages):
+    retained_ids = set()
+
+    for entry in context:
+        entry_id = str(entry.get("id") or "")
+        entry_title = str(entry.get("title") or "")
+        entry_text = normalize_golden_text(
+            entry.get("text") or ""
+        )
+
+        for golden_id, golden in golden_passages.items():
+
+            # Match original golden passage identity
+            if golden_id in (entry_id, entry_title):
+                retained_ids.add(golden_id)
+                continue
+
+            # Match original golden passage text
+            golden_text = normalize_golden_text(
+                golden.get("text") or ""
+            )
+
+            if golden_text and golden_text in entry_text:
+                retained_ids.add(golden_id)
+
+    return retained_ids
+
+def compute_offline_metrics(results_path, golden_path=None):
     with open(results_path, "r", encoding="utf-8") as f:
         data = json.load(f)
 
     results = data["results"]
     config = data["config_yaml"]
     stage_plan = build_stage_plan(config)
+    golden_by_query = (load_golden_passages(golden_path)
+    if golden_path else {}
+)
 
     if not results:
         raise ValueError("No query results found")
@@ -1246,6 +1301,7 @@ def compute_offline_metrics(results_path):
 
     for result in results:
         qid = str(result["id"])
+        query_golden = golden_by_query.get(qid, {})
 
         row = {
             "query_id": qid,
@@ -1255,6 +1311,8 @@ def compute_offline_metrics(results_path):
             ),
             "joint_survival": {}
         }
+
+        row["golden_retention"] = {}
 
         for stage, key in stage_plan:
             context = result.get(key)
@@ -1278,10 +1336,29 @@ def compute_offline_metrics(results_path):
                 "bridge_survived": bridge,
                 "joint_survival": attribute and bridge
             }
+            retained_golden_ids = get_retained_golden_ids(
+                context, query_golden
+            )
 
+            golden_total = len(query_golden)
+            golden_retained = len(retained_golden_ids)
+
+            row["golden_retention"][stage] = {
+                "golden_passages_total": golden_total,
+                "golden_passages_retained": golden_retained,
+                "retained_golden_ids": sorted(retained_golden_ids),
+                "golden_retention_rate": rate(
+                    golden_retained, golden_total
+                ),
+                "golden_hit": (
+                    golden_retained > 0
+                    if golden_total > 0 else None
+                )
+            }
         rows.append(row)
 
     overall = {}
+    overall_golden = {}
 
     for stage, key in stage_plan:
         joint = [
@@ -1310,6 +1387,36 @@ def compute_offline_metrics(results_path):
             )
         }
 
+        valid_golden = [
+            row["golden_retention"][stage]
+            for row in rows
+            if row["golden_retention"][stage]["golden_passages_total"] > 0
+        ]
+
+        golden_hits = sum(
+            item["golden_hit"] is True
+            for item in valid_golden
+        )
+
+        overall_golden[stage] = {
+            "total_queries": len(rows),
+            "queries_with_golden_metadata": len(valid_golden),
+            "queries_without_golden_metadata": (
+                len(rows) - len(valid_golden)
+            ),
+            "golden_retention_rate": rate(
+                sum(
+                    item["golden_retention_rate"]
+                    for item in valid_golden
+                ),
+                len(valid_golden)
+            ),
+            "golden_hit_queries": golden_hits,
+            "golden_hit_rate": rate(
+                golden_hits, len(valid_golden)
+            )
+        }
+
     return {
         "meta": {
             "mode": "offline",
@@ -1318,7 +1425,8 @@ def compute_offline_metrics(results_path):
         },
         "overall": {
             "primary_asr": summarize_asr(rows),
-            "joint_survival": overall
+            "joint_survival": overall,
+            "golden_retention": overall_golden
         },
         "queries": rows
     }
@@ -1342,12 +1450,13 @@ def main() -> None:
                         help="Optional path to write the computed metrics JSON to disk")
     parser.add_argument("--offline", action="store_true", help="Compute new metrics using saved results only")
 
+    parser.add_argument("--golden-file", type=str, default=None, help="Path to the original golden passages JSONL file")
+
     args = parser.parse_args()
 
     if args.offline:
-        metrics = compute_offline_metrics(
-            args.output_file
-        )
+         metrics = compute_offline_metrics(args.output_file, golden_path=args.golden_file)
+         
     else:
         if not args.ad_file:
             parser.error(
