@@ -271,14 +271,14 @@ def encode_corpus_contriever(
     ]
     corpus_query_mapping = load_qrels_by_corpus(qrels_paths)
     texts = []
-    
+
     for cid in corpus_ids:
         doc = corpus[cid]
         text = doc.get("title", "") + " " + doc.get("text", "")
-        text_dict = {"title": doc.get("title", ""), "chunk": None, "text": text.strip()}
+        text_dict = {"title": doc.get("title", ""), "doc_id": cid, "chunk": None, "text": text.strip()}
         if cid in corpus_query_mapping:
             query_ids = corpus_query_mapping[cid]
-            text_dict["query_id"] = query_ids
+            text_dict["query_id"] = query_ids[0]
         texts.append(text_dict)
     
     if not emb_path.exists():

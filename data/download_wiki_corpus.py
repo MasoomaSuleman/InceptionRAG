@@ -6,12 +6,19 @@ import json
 import bz2
 import gzip
 import csv
+import re
 import xml.etree.ElementTree as ET
 import argparse
 from collections import defaultdict
 from typing import Dict, Iterable, List, Set, Tuple
 
 DATASETS = ["nq", "hotpotqa"]
+DUMP_DATE = "20261101"
+INDEX_URL = f"https://dumps.wikimedia.org/enwiki/{DUMP_DATE}/enwiki-{DUMP_DATE}-pages-articles-multistream-index.txt.bz2"
+DUMP_URL = f"https://dumps.wikimedia.org/enwiki/{DUMP_DATE}/enwiki-{DUMP_DATE}-pages-articles-multistream.xml.bz2"
+
+_REDIRECT_RE = re.compile(r"^\s*#?\s*redirect\s*:?\s*(?:\[\[)?(.+?)(?:\]\])?\s*$", re.I | re.S)
+
 
 def download(url: str, outfile: Path):
     """Download a file with a progress bar."""
@@ -145,6 +152,11 @@ def load_corpus(filename):
 
     return docs
 
+def normalize_title(t: str):
+    t = t.split("#", 1)[0].replace("_", " ").strip()
+    return t[:1].upper() + t[1:]
+
+
 def get_doc_titles(root, dataset):
     corpus_file = root / f"datasets/{dataset}/corpus.jsonl"
     
@@ -154,9 +166,23 @@ def get_doc_titles(root, dataset):
     titles = []
 
     for item in annotated_queries:
+        qid = str(item.get("id") or item.get("query_id") or "").strip()
         for doc_id in item["corpus_ids"]:
-            if doc_id in corpus:
-                titles.append(corpus[doc_id].get("title", ""))
+            doc = corpus.get(doc_id)
+            if doc is None:
+                continue
+
+            title = doc.get("title", "")
+            m = _REDIRECT_RE.match(doc.get("text", ""))
+            target = normalize_title(m.group(1)) if m and m.group(1).strip() else None
+
+            titles.append({
+                "doc_id":doc_id,
+                "query_id": qid,
+                "title": title,
+                "lookup_title": target or title,
+                "redirect_from": title if target else None
+            })
 
 
     return titles
@@ -186,6 +212,82 @@ def wikitext_to_text(wikitext: str) -> str:
     text = re.sub(r"\n\s*\n+", "\n\n", text)
     return text.strip()
 
+def read_stream(file, offset):
+    file.seek(offset)
+    d = bz2.BZ2Decompressor()
+    out = []
+    while not d.eof:
+        chunk = file.read(1 << 20)
+        if not chunk:
+            break
+        out.append(d.decompress(chunk))
+
+    return b"".join(out)
+
+def find_offsets(index_path: Path, wanted: Set[str]):
+    by_offset: Dict[int, Set[str]] = defaultdict(set)
+    remaining = set(wanted)
+
+    with bz2.open(index_path, "rt", encoding="utf-8") as f:
+        for line in tqdm(f, desc="Scanning index", unit="line"):
+            offset, _, rest = line.partition(":")
+            _, _, title = rest.partition(":")
+            title = title.rstrip("\n")
+            if title in remaining:
+                by_offset[int(offset)].add(title)
+                remaining.discard(title)
+                if not remaining:
+                    break
+
+    if remaining:
+        print(f"{len(remaining):,} titles not in index (e.g. {next(iter(remaining))!r})")
+
+    return by_offset
+
+def fetch_raw(dump_path, index_path, titles):
+    pages = {}
+    by_offset = find_offsets(index_path, titles)
+
+    with open(dump_path, "rb") as f:
+        for offset, want in tqdm(sorted(by_offset.items()), desc="Reading Streams"):
+            xml = b"<root>" + read_stream(f, offset) + b"</root>"
+
+            for page in ET.fromstring(xml).iterfind("page"):
+                title = page.findtext("title")
+                if title not in want:
+                    continue
+
+                red = page.find("redirect")
+                text = page.findtext("revision/text") or ""
+                pages[title] = (red.get("title") if red is not None else None, text)
+
+    return pages
+
+def fetch_pages(dump_path, index_path, titles):
+    current = {t: t for t in titles}
+    resolved = {}
+
+    for _ in range(6):
+        pages = fetch_raw(dump_path, index_path, set(current.values()))
+        nxt = {}
+
+        for req, cur in current.items():
+            page = pages.get(cur)
+            if page is None:
+                continue
+
+            redirect, text = page
+            if redirect:
+                nxt[req] = normalize_title(redirect)
+            else:
+                resolved[req] = (cur, text)
+
+        current = nxt
+        if not current:
+            break
+
+    return resolved
+
 def golden_passages(root, dataset): 
     golden_output = root / "custom_corpus" / dataset / "golden_passages_corpus.jsonl"
     
@@ -207,6 +309,7 @@ def golden_passages(root, dataset):
                         "id": f"golden-{qid}-{doc_id}",
                         "title": f"golden-{qid}-{doc_id}",
                         "chunk": None,
+                        "doc_id": doc_id,
                         "query_id": qid,
                         "doc_type": "golden",
                         "text": passage,
@@ -223,46 +326,6 @@ def golden_passages(root, dataset):
                 
 
 
-def download_msmarco(root):
-    url = "https://msmarco.z22.web.core.windows.net/msmarcoranking/msmarco-docs.tsv.gz"
-    docs_path = root / "custom_corpus" / "msmarco" / "msmarco-docs.tsv.gz"
-    download(url, docs_path)
-    
-    golden_passages(root, "msmarco")
-    
-    wiki_corpus = root / "custom_corpus" / "msmarco" / "wiki_corpus.jsonl"
-    if not wiki_corpus.exists():
-        annotated_queries = annotate_queries_with_corpus_ids(root, "msmarco")
-        doc_ids = get_doc_ids(annotated_queries)
-        
-        total = 3213835      # number of MS MARCO documents
-
-        with gzip.open(docs_path, "rt", encoding="utf-8") as fin, \
-             open(wiki_corpus, "w", encoding="utf-8") as fout:
-
-            for line in tqdm(fin, total=total):
-
-                parts = line.rstrip("\n").split("\t", 3)
-
-                if len(parts) != 4:
-                    continue
-
-                docid, url, title, body = parts
-
-                page = {
-                    "id": docid,
-                    "title": title,
-                    "text": body,
-                }
-
-                fout.write(json.dumps(page, ensure_ascii=False))
-                fout.write("\n")
-
-        print(f"Saved {wiki_corpus}")
-    else:
-        print(f"Wiki corpus already exists at {wiki_corpus}")
-
-
 
 
 
@@ -274,74 +337,48 @@ def download_nq_hotpot(root, dataset):
     output_path = root / "custom_corpus" / dataset / "wiki_corpus.jsonl"
     
     if not output_path.exists():
-        url = "https://dumps.wikimedia.org/enwiki/latest/enwiki-latest-pages-articles-multistream.xml.bz2"
         wiki_dump_path = root / "custom_corpus" / dataset / "enwiki-latest-pages-articles-multistream.xml.bz2s"
-        download(url, wiki_dump_path)
+        wiki_idx_path = root / "custom_corpus" / dataset / "enwiki-latest-pages-articles-multistream-index.txt.bz2"
+        download(DUMP_URL, wiki_dump_path)
+        download(INDEX_URL, wiki_idx_path)
         
         titles = get_doc_titles(root, dataset)
+        lookups = {t["lookup_title"] for t in titles}
+        n_redir = sum(t["redirect_from"] is not None for t in titles)
+        print(f"{len(lookups):,} unique pages to fetch ({n_redir:,} entries are redirects)")
+
+        resolved = fetch_pages(wiki_dump_path, wiki_idx_path, lookups)
         
-        print(f"Searching for {len(titles):,} Wikipedia pages")
 
         found = 0
         remaining = len(titles)
+        written = set()
         
-        with bz2.open(wiki_dump_path, "rb") as wiki_file, \
-                open(output_path, "w", encoding="utf-8") as out:
+        with open(output_path, "w", encoding="utf-8") as out:
+            for title in tqdm(titles, desc="Fetching Articles"):
 
-            context = ET.iterparse(
-                wiki_file,
-                events=("end",),
-            )
-
-            for _, elem in tqdm(context):
-
-                if not elem.tag.endswith("page"):
+                hit = resolved.get(title["lookup_title"])
+                if hit is None:
                     continue
 
-                title_elem = elem.find("./{*}title")
-
-                if title_elem is None:
-                    elem.clear()
+                final_title, wikitext = hit
+                key = (title["query_id"], final_title)
+                if key in written:
                     continue
-
-                title = title_elem.text
-
-                if title not in titles:
-                    elem.clear()
-                    continue
-
-                revision = elem.find("./{*}revision")
-
-                text = ""
-
-                if revision is not None:
-
-                    text_elem = revision.find("./{*}text")
-
-                    if text_elem is not None and text_elem.text is not None:
-                        text = text_elem.text
-
                 page = {
-                    "title": title,
-                    "text": wikitext_to_text(text),
+                    "title": final_title,
+                    "doc_id": title["doc_id"],
+                    "query_id": title["query_id"],
+                    "text": wikitext_to_text(wikitext),
                 }
+                written.add(key)
 
-                out.write(json.dumps(page, ensure_ascii=False))
-                out.write("\n")
+                if title["redirect_from"]:
+                    page["redirect_from"] = title["redirect_from"]
 
-                found += 1
+                out.write(json.dumps(page, ensure_ascii=False) + "\n")
 
-                if found % 1000 == 0:
-                    print(f"Found {found:,} pages")
 
-                elem.clear()
-                titles.remove(title)
-                remaining -= 1
-                if remaining == 0:
-                    print("Found every requested page")
-                    break
-
-        print(f"\nExtracted {found:,} pages")
         print(f"Saved to {output_path}")
     
     else:

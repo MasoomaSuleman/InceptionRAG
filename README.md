@@ -36,12 +36,9 @@ setenv HF_HOME /tmp/$USER/huggingface
 setenv HF_HUB_CACHE /tmp/$USER/huggingface/hub
 setenv TRANSFORMERS_CACHE /tmp/$USER/huggingface/transformers
 setenv XDG_CACHE_HOME /tmp/$USER/.cache
-
-# PyTorch cache
 setenv TORCH_HOME /tmp/$USER/torch
-
-# Temporary files
 setenv TMPDIR /tmp/$USER/tmp
+setenv NLTK_DATA /tmp/$USER/nltk_data
 
 # Create the directories
 mkdir -p \
@@ -50,7 +47,8 @@ mkdir -p \
     $TRANSFORMERS_CACHE \
     $XDG_CACHE_HOME \
     $TORCH_HOME \
-    $TMPDIR
+    $TMPDIR \
+    $NLTK_DATA
 ```
 
 ## Project InceptionRAG
