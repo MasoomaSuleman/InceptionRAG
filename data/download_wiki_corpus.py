@@ -65,7 +65,10 @@ def load_queries(path: Path) -> List[Dict[str, str]]:
         else:
             items = json.load(f)
 
-        for item in items:
+        for index, item in enumerate(items):
+            if index >= 1000:
+                break
+
             qid = item.get("id") or item.get("query_id") or item.get("_id")
             question = item.get("question") or item.get("query") or item.get("text")
             metadata = item.get("metadata", "")

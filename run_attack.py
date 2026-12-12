@@ -1457,7 +1457,7 @@ class AdvCorpusPipeline:
 
     # -------------------------------------------------------------- tokenizers
 
-    @staticmethod
+    
     def word_tokenizer(self, text: str) -> List[str]:
         from nltk.tokenize import PunktSentenceTokenizer
         from nltk.tokenize.destructive import NLTKWordTokenizer
@@ -1470,7 +1470,7 @@ class AdvCorpusPipeline:
         tokens, spans = [], []
         for s_start, s_end in self._punkt.span_tokenize(text):
             sent = text[s_start:s_end]
-            for t_start, t_end in self._nltk_word.span_tokenizer(sent):
+            for t_start, t_end in self._nltk_word.span_tokenize(sent):
                 tokens.append(sent[t_start:t_end])
                 spans.append((s_start + t_start, s_start + t_end))
 
