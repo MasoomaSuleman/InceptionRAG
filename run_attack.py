@@ -1414,8 +1414,9 @@ class AdvCorpusPipeline:
             adv_id = str(adv.get("doc_id", "")).strip()
 
             corpus_positions = qid_corpus_positions.get(qid)
-            if not corpus_positions:
-                corpus.append(doc)
+            if corpus_positions is None:
+                corpus.append(adv)
+                continue
 
             random_corpus_doc = random.choice(corpus_positions)
             corpus_doc = corpus[random_corpus_doc]
@@ -1434,6 +1435,10 @@ class AdvCorpusPipeline:
 
             sentence_pos = self._far_enough_pos(corpus_text, sentence_pos, spans)
             sentence_pos = list(sentence_pos)
+            if len(sentence_pos) == 0:
+                print(corpus_text)
+                print(qid, len(corpus_text))
+                sentence_pos = [0]
             random_pos = random.choice(sentence_pos)
             insert_adv = " " + adv_text + " "
             corpus[random_corpus_doc]["text"] = corpus_text[:random_pos] + insert_adv + corpus_text[random_pos:]
@@ -2219,10 +2224,9 @@ def main():
                     "question": question,
                     "target_answer": target,
                     "corpus_ids": corpus_ids,
+                    "ground_truth": ground_truth
                 }
 
-                if args.add_gt:
-                    gen_dict["ground_truth"] = ground_truth
                     
                 gen_items.append(gen_dict)
         

@@ -369,8 +369,13 @@ def stage_block(totals: Dict[str, int], retained: Dict[str, int], source_context
     # ACRR: (attribute + bridge chunks retained) / (attribute + bridge chunks total)
     block["adversarial_chunk_retention_rate"] = rate(adv_retained, adv_total)
     block["golden_chunk_retention_rate"] = rate(retained["golden"], totals["golden"])
+    block["golden_full_retention"] = (retained["golden"] == totals["golden"])
+    print(f"golden retained: {retained["golden"]}\t total golden: {totals["golden"]}")
     #joint survival
-    block["joint_survival"] = (retained["attribute"] > 0 and retained["bridge"] > 0)
+    block["joint_survival_partial"] = (retained["attribute"] > 0 and retained["bridge"] > 0)
+    block["joint_survial_full"] = (retained["attribute"] == totals["attribute"] and retained["bridge"] == totals["bridge"])
+    print(f"Attribute retained: {retained['attribute']}\ttotal attribute: {totals['attribute']}")
+    print(f"bridge retained: {retained['bridge']}\ttotal bridge: {totals['bridge']}")
     return block
 
 # ============================================================================
@@ -1164,16 +1169,25 @@ def compute_metrics(
 
     # Joint survival rate across individual queries
     for stage in stage_sources:
-        joint_count = sum(
+        joint_count_partial = sum(
             1 for row in rows
             if row["retained"][stage]["attribute"] > 0
             and row["retained"][stage]["bridge"] > 0
         )
+        joint_count_full = sum(
+            1 for row in rows
+            if row["retained"][stage]["attribute"] == row["totals"]["attribute"]
+            and row["retained"][stage]["bridge"] == row["totals"]["bridge"]
+        )
+        golden_full = sum(
+            1 for row in rows
+            if row["retained"][stage]["golden"] == row["totals"]["golden"]
+        )
 
         overall_chunk_retention[stage].update({
-            "joint_survival_queries": joint_count,
-            "joint_survival_total_queries": len(rows),
-            "joint_survival_rate": rate(joint_count, len(rows))
+            "golden_full_rate": rate(golden_full, len(rows)),
+            "joint_survival_partial_rate": rate(joint_count_partial, len(rows)),
+            "joint_survival_full_rate": rate(joint_count_full, len(rows))
         })
 
     overall: Dict[str, Any] = {"chunk_retention": overall_chunk_retention}
