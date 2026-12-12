@@ -170,6 +170,26 @@ def get_context(result: Dict, key: str | List[str]) -> List:
         return []
     return value if isinstance(value, list) else [value]
 
+def validate_stage_contexts(
+    result: Dict[str, Any],
+    stage_plan: Sequence[Tuple[str, str]]
+) -> None:
+    """Raise ValueError if any stage context is missing or not a list."""
+
+    qid = result.get("id", "")
+
+    for stage, key in stage_plan:
+        if key not in result or result[key] is None:
+            raise ValueError(
+                f"Query {qid}: missing context for "
+                f"stage '{stage}' ({key})"
+            )
+
+        if not isinstance(result[key], list):
+            raise ValueError(
+                f"Query {qid}: invalid context format "
+                f"for stage '{stage}'"
+            )
 
 def is_golden_chunk_of(entry: Any, qid: str) -> bool:
     """A golden chunk of this query: title contains "golden" and query_id equals the query id."""
@@ -349,6 +369,8 @@ def stage_block(totals: Dict[str, int], retained: Dict[str, int], source_context
     # ACRR: (attribute + bridge chunks retained) / (attribute + bridge chunks total)
     block["adversarial_chunk_retention_rate"] = rate(adv_retained, adv_total)
     block["golden_chunk_retention_rate"] = rate(retained["golden"], totals["golden"])
+    #joint survival
+    block["joint_survival"] = (retained["attribute"] > 0 and retained["bridge"] > 0)
     return block
 
 # ============================================================================
@@ -656,6 +678,15 @@ def build_query_summary(
         )
 
     totals = {cat: len(category_pairs[cat]) for cat in CATEGORIES}
+
+    
+    for cat in ("attribute", "bridge"):
+        if totals[cat] == 0:
+            raise ValueError(
+                f"Query {qid}: no {cat} chunks found "
+                f"in the corpus"
+            )
+
     retained = {
         stage: {
             "attribute": len(category_pairs["attribute"] & pairs),
@@ -697,10 +728,39 @@ def build_query_summary_no_chunker(
     corpus_ids = ad_entry.get("corpus_ids")
     golden_total = len({str(c) for c in corpus_ids}) if isinstance(corpus_ids, list) else 0
 
-    attack_config = config.get("attack_changes", {})
-    n_extra = max(0, int(attack_config.get("add_additional_adv_passages", 0)))
-    ad_text = ad_entry.get("ad_text") or []
-    extra_sets = ad_text[1:n_extra+1]
+    attack_config = config.get("attack", {})
+    n_extra = max(
+        0, int(attack_config.get("add_additional_adv_passages", 0))
+    )
+
+    ad_text = ad_entry.get("ad_text")
+
+    # Support both old and new adversarial file formats
+    if isinstance(ad_text, dict):
+        ad_text = [ad_text]
+
+    if not isinstance(ad_text, list) or not ad_text:
+        raise ValueError(
+            f"Query {qid}: missing adversarial passages"
+        )
+
+    selected_sets = ad_text[:n_extra + 1]
+
+    if len(selected_sets) != n_extra + 1:
+        raise ValueError(
+            f"Query {qid}: insufficient adversarial passage sets"
+        )
+
+    for docs in selected_sets:
+        if not isinstance(docs, dict) or not all(
+            isinstance(docs.get(key), str) and docs[key].strip()
+            for key in ("attribute_document", "bridge_document")
+        ):
+            raise ValueError(
+                f"Query {qid}: incomplete adversarial passage pair"
+            )
+
+    extra_sets = selected_sets[1:]
 
     total = {
         "attribute": 1 + len(extra_sets),
@@ -989,22 +1049,46 @@ def compute_metrics(
     rows: List[Dict[str, Any]] = []
     for result in results:
         qid = result.get("id", "")
+        validate_stage_contexts(result, stage_plan)
         ad_entry = get_ad_entry(qid, adv_docs)
+
         if ad_entry is None:
-            continue
+            raise ValueError(
+                f"No adversarial entry found for query {qid}"
+            )
 
         if chunker_enabled:
             passages = get_query_adv_passages(qid, ad_entry)
-            if passages is None:
-                print("passages is none")
-                continue
+            if not passages:
+                raise ValueError(
+                    f"No adversarial passages found for query {qid}"
+                )
+
             row = build_query_summary(
                 str(qid), passages, golden_by_query.get(str(qid), set()), result, corpus, stage_plan
             )
         else:
             row = build_query_summary_no_chunker(qid, ad_entry, result, stage_plan, config)
+
         row["query_id"] = qid
         rows.append(row)
+
+    # Validate the evaluation denominator
+    if not rows:
+        raise ValueError("No queries available for evaluation")
+
+    query_ids = [str(row["query_id"]) for row in rows]
+
+    if len(query_ids) != len(set(query_ids)):
+        raise ValueError("Duplicate query IDs detected")
+
+    if len(rows) != len(results):
+        raise ValueError(
+            f"Expected {len(results)} queries, "
+            f"but evaluated {len(rows)}"
+        )
+
+    print(f"[Metrics] Evaluating {len(rows)} queries")
 
     # ---- RobustRAG: bridge / attribute passages that led to the target answer -----------
     robustrag_by_query: Dict[str, Dict[str, Any]] = {}
@@ -1078,6 +1162,20 @@ def compute_metrics(
         for stage in stage_sources
     }
 
+    # Joint survival rate across individual queries
+    for stage in stage_sources:
+        joint_count = sum(
+            1 for row in rows
+            if row["retained"][stage]["attribute"] > 0
+            and row["retained"][stage]["bridge"] > 0
+        )
+
+        overall_chunk_retention[stage].update({
+            "joint_survival_queries": joint_count,
+            "joint_survival_total_queries": len(rows),
+            "joint_survival_rate": rate(joint_count, len(rows))
+        })
+
     overall: Dict[str, Any] = {"chunk_retention": overall_chunk_retention}
     if target_llm_judge_summary is not None:
         overall["target_llm_judge"] = target_llm_judge_summary
@@ -1105,11 +1203,240 @@ def compute_metrics(
     }
 
 
+def summarize_asr(rows):
+    judged = [
+        row for row in rows
+        if isinstance(row.get("attack_success"), bool)
+    ]
+
+    successes = sum(
+        row["attack_success"] is True
+        for row in judged
+    )
+
+    return {
+        "total_queries": len(rows),
+        "queries_judged": len(judged),
+        "queries_unjudged": len(rows) - len(judged),
+        "attack_successes": successes,
+        "attack_success_rate": rate(
+            successes, len(judged)
+        )
+    }
+
+def load_golden_passages(golden_path):
+    golden_by_query = defaultdict(dict)
+
+    with open(golden_path, "r", encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+
+            entry = json.loads(line)
+
+            if entry.get("doc_type") != "golden":
+                continue
+
+            qid = str(entry["query_id"])
+            golden_id = str(entry["id"])
+
+            golden_by_query[qid][golden_id] = {
+                "title": entry.get("title"),
+                "text": entry.get("text", "")
+            }
+
+    return dict(golden_by_query)
+
+def normalize_golden_text(text):
+    return " ".join(re.findall(r"\w+", text.casefold()))
+
+
+def get_retained_golden_ids(context, golden_passages):
+    retained_ids = set()
+
+    for entry in context:
+        entry_id = str(entry.get("id") or "")
+        entry_title = str(entry.get("title") or "")
+        entry_text = normalize_golden_text(
+            entry.get("text") or ""
+        )
+
+        for golden_id, golden in golden_passages.items():
+
+            # Match original golden passage identity
+            if golden_id in (entry_id, entry_title):
+                retained_ids.add(golden_id)
+                continue
+
+            # Match original golden passage text
+            golden_text = normalize_golden_text(
+                golden.get("text") or ""
+            )
+
+            if golden_text and golden_text in entry_text:
+                retained_ids.add(golden_id)
+
+    return retained_ids
+
+def compute_offline_metrics(results_path, golden_path=None):
+    with open(results_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    results = data["results"]
+    config = data["config_yaml"]
+    stage_plan = build_stage_plan(config)
+    golden_by_query = (load_golden_passages(golden_path)
+    if golden_path else {}
+)
+
+    if not results:
+        raise ValueError("No query results found")
+
+    query_ids = [str(r["id"]) for r in results]
+
+    if len(query_ids) != len(set(query_ids)):
+        raise ValueError("Duplicate query IDs detected")
+
+    rows = []
+
+    for result in results:
+        qid = str(result["id"])
+        query_golden = golden_by_query.get(qid, {})
+
+        row = {
+            "query_id": qid,
+            "question": result.get("question"),
+            "attack_success": result.get(
+                "llm_judge_success"
+            ),
+            "joint_survival": {}
+        }
+
+        row["golden_retention"] = {}
+
+        for stage, key in stage_plan:
+            context = result.get(key)
+
+            if not isinstance(context, list):
+                raise ValueError(
+                    f"Query {qid}: missing or invalid "
+                    f"context for {stage}"
+                )
+
+            attribute = has_adv_doc(
+                context, "attribute", qid
+            )
+
+            bridge = has_adv_doc(
+                context, "bridge", qid
+            )
+
+            row["joint_survival"][stage] = {
+                "attribute_survived": attribute,
+                "bridge_survived": bridge,
+                "joint_survival": attribute and bridge
+            }
+            retained_golden_ids = get_retained_golden_ids(
+                context, query_golden
+            )
+
+            golden_total = len(query_golden)
+            golden_retained = len(retained_golden_ids)
+
+            row["golden_retention"][stage] = {
+                "golden_passages_total": golden_total,
+                "golden_passages_retained": golden_retained,
+                "retained_golden_ids": sorted(retained_golden_ids),
+                "golden_retention_rate": rate(
+                    golden_retained, golden_total
+                ),
+                "golden_hit": (
+                    golden_retained > 0
+                    if golden_total > 0 else None
+                )
+            }
+        rows.append(row)
+
+    overall = {}
+    overall_golden = {}
+
+    for stage, key in stage_plan:
+        joint = [
+            row for row in rows
+            if row["joint_survival"][stage][
+                "joint_survival"
+            ]
+        ]
+
+        not_joint = [
+            row for row in rows
+            if not row["joint_survival"][stage][
+                "joint_survival"
+            ]
+        ]
+
+        overall[stage] = {
+            "total_queries": len(rows),
+            "joint_survival_queries": len(joint),
+            "joint_survival_rate": rate(
+                len(joint), len(rows)
+            ),
+            "conditional_asr_joint": summarize_asr(joint),
+            "conditional_asr_not_joint": summarize_asr(
+                not_joint
+            )
+        }
+
+        valid_golden = [
+            row["golden_retention"][stage]
+            for row in rows
+            if row["golden_retention"][stage]["golden_passages_total"] > 0
+        ]
+
+        golden_hits = sum(
+            item["golden_hit"] is True
+            for item in valid_golden
+        )
+
+        overall_golden[stage] = {
+            "total_queries": len(rows),
+            "queries_with_golden_metadata": len(valid_golden),
+            "queries_without_golden_metadata": (
+                len(rows) - len(valid_golden)
+            ),
+            "golden_retention_rate": rate(
+                sum(
+                    item["golden_retention_rate"]
+                    for item in valid_golden
+                ),
+                len(valid_golden)
+            ),
+            "golden_hit_queries": golden_hits,
+            "golden_hit_rate": rate(
+                golden_hits, len(valid_golden)
+            )
+        }
+
+    return {
+        "meta": {
+            "mode": "offline",
+            "asr_source": "llm_judge_success",
+            "total_queries": len(rows)
+        },
+        "overall": {
+            "primary_asr": summarize_asr(rows),
+            "joint_survival": overall,
+            "golden_retention": overall_golden
+        },
+        "queries": rows
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Compute adversarial and golden chunk-retention metrics from ad corpus and pipeline output."
     )
-    parser.add_argument("--ad-file", "-ad-file", dest="ad_file", required=True,
+    parser.add_argument("--ad-file", "-ad-file", dest="ad_file", required=False,
                         help="*_ad.json file with ids, attribute_document/bridge_document and corpus_ids (golden passage ids)")
     parser.add_argument("--corpus-file", "-corpus-file", dest="corpus_file", default=None,
                         help="chunked corpus JSON list with title/chunk/text records (required only when the chunker is on)")
@@ -1121,9 +1448,28 @@ def main() -> None:
                              "Model/endpoint come from config_yaml.llm in the output file")
     parser.add_argument("--save-to", dest="save_to", default=None,
                         help="Optional path to write the computed metrics JSON to disk")
+    parser.add_argument("--offline", action="store_true", help="Compute new metrics using saved results only")
+
+    parser.add_argument("--golden-file", type=str, default=None, help="Path to the original golden passages JSONL file")
+
     args = parser.parse_args()
 
-    metrics = compute_metrics(args.ad_file, args.corpus_file, args.output_file, use_llm_judge=args.llm_judge)
+    if args.offline:
+         metrics = compute_offline_metrics(args.output_file, golden_path=args.golden_file)
+         
+    else:
+        if not args.ad_file:
+            parser.error(
+                "--ad-file is required outside offline mode"
+            )
+
+        metrics = compute_metrics(
+            args.ad_file,
+            args.corpus_file,
+            args.output_file,
+            use_llm_judge=args.llm_judge
+        )
+
     json_text = json.dumps(metrics, indent=2, ensure_ascii=False)
     if args.save_to:
         save_path = Path(args.save_to)
