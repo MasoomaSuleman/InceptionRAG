@@ -33,3 +33,6 @@ mwparserfromhell
 #robustrag
 spacy #python -m spacy download en_core_web_sm
 rouge-score
+
+#statistical analysis
+scipy
