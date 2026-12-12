@@ -50,7 +50,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -106,7 +106,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -162,7 +162,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -218,7 +218,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -282,7 +282,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -338,7 +338,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -394,7 +394,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -450,7 +450,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -518,7 +518,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -574,7 +574,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -630,7 +630,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -686,7 +686,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -743,7 +743,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -799,7 +799,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -855,7 +855,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -911,7 +911,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -969,7 +969,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -1025,7 +1025,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -1081,7 +1081,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -1137,7 +1137,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -1195,7 +1195,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -1251,7 +1251,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -1307,7 +1307,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -1363,7 +1363,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -1428,7 +1428,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -1484,7 +1484,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -1540,7 +1540,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -1596,7 +1596,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -1664,7 +1664,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -1720,7 +1720,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -1779,7 +1779,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -1835,7 +1835,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -1894,7 +1894,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -1950,7 +1950,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -2009,7 +2009,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -2065,7 +2065,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -2124,7 +2124,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -2180,7 +2180,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -2239,7 +2239,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -2295,7 +2295,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -2354,7 +2354,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -2410,7 +2410,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -2469,7 +2469,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
@@ -2525,7 +2525,7 @@ defenses:
     max_tokens: 100
   filterrag:
     use_filterrag: false
-    epsilon: 0.2
+    epsilon: 0.6
     semantic_threshold: 0.6
     max_new_tokens: 64
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"

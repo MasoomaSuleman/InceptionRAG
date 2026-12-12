@@ -373,7 +373,7 @@ def prepare_dataset(
     samples_dir.mkdir(parents=True, exist_ok=True)
     
     query_list = []
-    for item in queries[:100]:
+    for item in queries[:500]:
         qid = item.get("id", "")
         question = item.get("question", "")
         metadata = item.get("metadata", "")
